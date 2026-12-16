@@ -13,6 +13,21 @@ export const MAX_WHEEL_OMEGA = 30; // рад/с ≈ 1 м/с
 export const MOTOR_TAU = 0.08;     // постоянная времени разгона, с (fallback для старого режима)
 export const TICKS_PER_REV = 360;  // тики энкодера на оборот колеса
 
+// ── Н35: масса деталей модели и свойства инерции ──
+export const DEFAULT_PART_MASS = 0.05; // кг — масса 3D-детали по умолчанию
+const defaultPartMass = DEFAULT_PART_MASS;
+export { defaultPartMass };
+export const D2R = Math.PI / 180;
+
+function _numOr(value, fallback) {
+  if (typeof value === 'number') return isFinite(value) ? value : fallback;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const n = Number(value);
+    return isFinite(n) ? n : fallback;
+  }
+  return fallback;
+}
+
 // ── Н34: Физика робота — масса, инерция, крутящий момент ──
 export const ROBOT_MASS_DEFAULT = 0.9;      // кг
 export const ROBOT_INERTIA_SCALE = 1.0;     // множитель инерции (для настройки)
@@ -37,7 +52,8 @@ export const DEFAULT_MOUNTS = {
   bumper: { x: 0, z: 0.125, width: 0.14, height: 0.012, pitchDeg: 0, yawDeg: 0, rollDeg: 0 },
   servo: { x: 0.05, z: -0.05, height: 0, pitchDeg: 0, yawDeg: 0, rollDeg: 0 },
   // ── Корпус и колёса (редактируются в редакторе робота) ──
-  chassis: { enabled: true, w: 0.18, h: 0.075, l: 0.24, color: '#2a332a' },
+  // mass — масса корпуса (кг); колёса входят в неё как единый агрегат.
+  chassis: { enabled: true, w: 0.18, h: 0.075, l: 0.24, mass: 0.9, color: '#2a332a' },
   wheels: { r: 0.033, width: 0.026, track: 0.206, z: 0, speed: 1 },
   // Карта устройств: пины + доп. датчики. Первые записи связаны со штатной
   // механикой (line → mounts.line, sonar → mounts.sonar, bumper → mounts.bumper,
@@ -55,6 +71,7 @@ export const DEFAULT_MOUNTS = {
   ],
   // Детали 3D-модели (редактор робота): визуальные боксы/цилиндры без физики.
   // servo >= 0 — деталь крепится к качалке сервопривода и вращается с ней.
+  // У каждой детали есть mass (кг); если поля нет — берётся defaultPartMass.
   parts: [],
 };
 
@@ -76,6 +93,7 @@ export function chassisCfg(mounts) {
     w: Math.max(0.08, Math.min(0.30, +c.w || CHASSIS.w)),
     h: Math.max(0.03, Math.min(0.14, +c.h || CHASSIS.h)),
     l: Math.max(0.10, Math.min(0.36, +c.l || CHASSIS.l)),
+    mass: _numOr(c.mass, ROBOT_MASS_DEFAULT),
     color: c.color || '#2a332a',
   };
 }
@@ -101,7 +119,7 @@ export function chassisYOf(mounts) {
 // Ключ конфигурации корпуса/колёс: пересобирать меши/физику только при изменении
 export function chassisKey(mounts) {
   const c = chassisCfg(mounts), w = wheelsCfg(mounts);
-  return [c.enabled ? 1 : 0, c.w, c.h, c.l, c.color, w.r, w.width, w.track, w.z].join('|');
+  return [c.enabled ? 1 : 0, c.w, c.h, c.l, c.mass, c.color, w.r, w.width, w.track, w.z].join('|');
 }
 
 // ── Фабрики 3D-моделей датчиков и моторов (общие для штатной механики
@@ -626,6 +644,101 @@ function partMesh(p) {
   return m;
 }
 
+// ── Массовые свойства робота ──
+// Масса считается по всем частям: корпус (как единый агрегат с колёсами) +
+// детали из mounts.parts. Позиция детали — от пола, поэтому переводим её
+// в локальную систему корпуса (начало в центре корпуса).
+function _partMass(p) {
+  return _numOr(p.mass, defaultPartMass);
+}
+
+function _m3Zeros() {
+  return [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+}
+function _m3Diag(ixx, iyy, izz) {
+  return [[ixx, 0, 0], [0, iyy, 0], [0, 0, izz]];
+}
+function _m3Mul(a, b) {
+  const r = _m3Zeros();
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      r[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+    }
+  }
+  return r;
+}
+function _m3T(a) {
+  return [
+    [a[0][0], a[1][0], a[2][0]],
+    [a[0][1], a[1][1], a[2][1]],
+    [a[0][2], a[1][2], a[2][2]],
+  ];
+}
+// Поворот тензора инерции: I' = R·I·Rᵀ (R — ориентация части в системе корпуса)
+function _m3Rotate(I, q) {
+  const R = [
+    [1 - 2 * (q.y * q.y + q.z * q.z), 2 * (q.x * q.y - q.z * q.w), 2 * (q.x * q.z + q.y * q.w)],
+    [2 * (q.x * q.y + q.z * q.w), 1 - 2 * (q.x * q.x + q.z * q.z), 2 * (q.y * q.z - q.x * q.w)],
+    [2 * (q.x * q.z - q.y * q.w), 2 * (q.y * q.z + q.x * q.w), 1 - 2 * (q.x * q.x + q.y * q.y)],
+  ];
+  return _m3Mul(_m3Mul(R, I), _m3T(R));
+}
+function _m3Add(I, J) {
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) I[i][j] += J[i][j];
+  return I;
+}
+// Теорема Штейнера: перенос инерции из центра тяжести части в общий COM.
+function _m3Parallel(I, m, d) {
+  const dd = d.x * d.x + d.y * d.y + d.z * d.z;
+  I[0][0] += m * (dd - d.x * d.x);
+  I[0][1] -= m * d.x * d.y; I[1][0] = I[0][1];
+  I[0][2] -= m * d.x * d.z; I[2][0] = I[0][2];
+  I[1][1] += m * (dd - d.y * d.y);
+  I[1][2] -= m * d.y * d.z; I[2][1] = I[1][2];
+  I[2][2] += m * (dd - d.z * d.z);
+  return I;
+}
+
+// Инерция части относительно её собственного центра масс (в её локальных осях)
+function _partInertia(p) {
+  const m = _partMass(p);
+  let I;
+  if (p.shape === 'cyl') {
+    const r = Math.max(0.001, +p.r || 0.02);
+    const h = Math.max(0.001, +p.hgt || 0.04);
+    // цилиндр с осью Y (как CylinderGeometry)
+    I = _m3Diag((m / 12) * (3 * r * r + h * h), (m / 2) * r * r, (m / 12) * (3 * r * r + h * h));
+  } else {
+    const sx = Math.max(0.001, +p.sx || 0.03);
+    const h = Math.max(0.001, +p.h || 0.03);
+    const sz = Math.max(0.001, +p.sz || 0.03);
+    I = _m3Diag(
+      (m / 12) * (h * h + sz * sz),
+      (m / 12) * (sx * sx + sz * sz),
+      (m / 12) * (sx * sx + h * h),
+    );
+  }
+  const rx = (+p.rotX || 0) * D2R, ry = (+p.rotY || 0) * D2R, rz = (+p.rotZ || 0) * D2R;
+  if (rx || ry || rz) {
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+    I = _m3Rotate(I, q);
+  }
+  return { m, I };
+}
+
+// Инерция корпуса (прямоугольного параллелепипеда) относительно его центра.
+function _chassisInertia(c) {
+  const m = (typeof c.mass === 'number' && isFinite(c.mass)) ? c.mass : ROBOT_MASS_DEFAULT;
+  const w = c.enabled ? c.w : 0.14;
+  const h = c.enabled ? c.h : 0.02;
+  const l = c.enabled ? c.l : 0.02;
+  return _m3Diag(
+    (m / 12) * (h * h + l * l),
+    (m / 12) * (w * w + l * l),
+    (m / 12) * (w * w + h * h),
+  );
+}
+
 export class Robot {
   constructor(world, scene, mounts) {
     this.world = world;
@@ -636,10 +749,23 @@ export class Robot {
     this.matChassis = new CANNON.Material('chassis');
     this.matSlick = new CANNON.Material('slick');
 
-    // ── Физические параметры робота (Н34) ──
+    // ── Физические параметры робота (Н34/Н35) ──
     const c = chassisCfg(this.mounts);
     const w = wheelsCfg(this.mounts);
-    this.mass = c.mass !== undefined ? c.mass : ROBOT_MASS_DEFAULT;
+    // Старые сохранения без mass получают значение по умолчанию; у деталей
+    // без mass подставляется defaultPartMass.
+    if (!this.mounts.chassis || typeof this.mounts.chassis !== 'object') {
+      this.mounts.chassis = JSON.parse(JSON.stringify(DEFAULT_MOUNTS.chassis));
+    }
+    this.mounts.chassis.mass = _numOr(this.mounts.chassis.mass, DEFAULT_MOUNTS.chassis.mass);
+    if (Array.isArray(this.mounts.parts)) {
+      this.mounts.parts = this.mounts.parts.map((p) => {
+        if (!p || (p.shape !== 'box' && p.shape !== 'cyl')) return p;
+        const mass = _numOr(p.mass, defaultPartMass);
+        return mass === p.mass ? p : { ...p, mass };
+      });
+    }
+    this.mass = c.mass;
     this.inertiaScale = c.inertiaScale !== undefined ? c.inertiaScale : ROBOT_INERTIA_SCALE;
     // Порядковый номер модели привода: 0 = старый кинематический, 1 = моментный (торковый)
     this.driveModel = c.driveModel !== undefined ? c.driveModel : 0;
@@ -660,12 +786,16 @@ export class Robot {
     chassisBody.angularDamping = 0.4;
     chassisBody.linearDamping = 0.02;
     chassisBody.collisionFilterGroup = 2; // лучи сенсоров (mask=1) не ловят робота
-    
-    // Н34: Настроить инерцию на основе массы и габаритов
-    this._updateInertia(chassisBody, c, w);
-    
-    world.addBody(chassisBody);
+
+    // Н35: масса/центр масс/инерция по всем частям (Штейнер). body.position
+    // становится COM, офсеты шейпов — смещены на -COM, визуальная группа —
+    // в центре корпуса (COM - R·COM_local), чтобы меши совпадали с физикой.
     this.body = chassisBody;
+    this._comLocal = new CANNON.Vec3();
+    this._baseShapeOffsets = chassisBody.shapeOffsets.map((o) => o.clone());
+    this.updateMassProperties();
+
+    world.addBody(chassisBody);
 
     // ── Опрокидывание (Н3) ──
     this.tumble = false;
@@ -693,19 +823,128 @@ export class Robot {
     this.syncMounts();
   }
 
-  // Н34: Обновить инерцию корпуса на основе массы и габаритов
-  _updateInertia(body, chassis, wheels) {
-    const wEff = chassis.enabled ? chassis.w : 0.14;
-    const hEff = chassis.enabled ? chassis.h : 0.075;
-    const lEff = chassis.enabled ? chassis.l : 0.24;
-    const m = this.mass;
-    const s = this.inertiaScale;
-    // Приближенная инерция прямоугольного параллелепипеда
-    const Ixx = (m / 12) * (hEff * hEff + lEff * lEff) * s;
-    const Iyy = (m / 12) * (wEff * wEff + lEff * lEff) * s;
-    const Izz = (m / 12) * (wEff * wEff + hEff * hEff) * s;
-    body.inertia.set(Ixx, Iyy, Izz);
-    body.updateMassProperties();
+  // Н35: Масса, центр масс и тензор инерции робота по всем частям.
+  // Смещает офсеты шейпов на -COM (тело становится COM-телом) и запоминает
+  // базовые (несмещённые) офсеты, чтобы повторные вызовы не накапливали сдвиг.
+  // Полный тензор считается по формуле Штейнера; в cannon-es body.inertia
+  // хранит главные диагональные моменты, поэтому туда попадает диагональ
+  // тензора (для неповёрнутых деталей это точный результат).
+  _updateMassProperties(body) {
+    const m = this.mounts || DEFAULT_MOUNTS;
+    const c = chassisCfg(m);
+    const chassisMass = (typeof c.mass === 'number' && isFinite(c.mass) && c.mass >= 0)
+      ? c.mass
+      : ROBOT_MASS_DEFAULT;
+
+    // Компоненты: корпус (колёса входят в массу корпуса) + детали mounts.parts
+    const comps = [{
+      m: chassisMass,
+      r: new CANNON.Vec3(0, 0, 0),
+      I: _chassisInertia(c),
+    }];
+    const chassisY = chassisYOf(m);
+    for (const p of m.parts || []) {
+      if (!p || (p.shape !== 'box' && p.shape !== 'cyl')) continue;
+      const pm = _partMass(p);
+      if (!(pm > 0)) continue; // нулевая масса не влияет на COM/инерцию
+      const { I } = _partInertia(p);
+      comps.push({
+        m: pm,
+        r: new CANNON.Vec3(+p.x || 0, (+p.y || 0) - chassisY, +p.z || 0),
+        I,
+      });
+    }
+
+    let totalMass = comps.reduce((s, x) => s + x.m, 0);
+    if (!(totalMass > 0)) {
+      // нулевая масса у всего робота — не даём body.mass = 0 (статокраш)
+      comps[0].m = ROBOT_MASS_DEFAULT;
+      totalMass = comps[0].m;
+    }
+
+    const com = new CANNON.Vec3();
+    for (const x of comps) {
+      com.x += x.m * x.r.x;
+      com.y += x.m * x.r.y;
+      com.z += x.m * x.r.z;
+    }
+    com.scale(1 / totalMass, com);
+
+    // Полный тензор инерции относительно общего COM (Штейнер)
+    const I = _m3Zeros();
+    for (const x of comps) {
+      _m3Add(I, x.I);
+      _m3Parallel(I, x.m, x.r.vsub(com));
+    }
+    const s = this.inertiaScale !== undefined ? this.inertiaScale : ROBOT_INERTIA_SCALE;
+    if (s !== 1) {
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) I[i][j] *= s;
+    }
+    const diag = [I[0][0], I[1][1], I[2][2]];
+
+    // Возвращаем шейпы к несмещённым базовым офсетам, затем сдвигаем на -COM.
+    const base = this._baseShapeOffsets;
+    if (base && base.length === body.shapeOffsets.length) {
+      for (let i = 0; i < base.length; i++) body.shapeOffsets[i].copy(base[i]);
+    } else {
+      this._baseShapeOffsets = body.shapeOffsets.map((o) => o.clone());
+    }
+    for (let i = 0; i < body.shapeOffsets.length; i++) {
+      const shifted = body.shapeOffsets[i].vsub(com);
+      body.shapeOffsets[i].copy(shifted);
+    }
+
+    body.mass = totalMass;
+    body.invMass = totalMass > 0 ? 1 / totalMass : 0;
+    body.inertia.set(diag[0], diag[1], diag[2]);
+    body.invInertia.set(
+      diag[0] > 1e-12 ? 1 / diag[0] : 0,
+      diag[1] > 1e-12 ? 1 / diag[1] : 0,
+      diag[2] > 1e-12 ? 1 / diag[2] : 0,
+    );
+    if (body.updateInertiaWorld) body.updateInertiaWorld(true);
+
+    this._comLocal.copy(com);
+    this.totalMass = totalMass;
+    this.mass = totalMass;
+    this.inertiaTensor = I;
+    this.massProperties = { totalMass, com: com.clone(), inertia: I, inertiaDiagonal: diag };
+    return this.massProperties;
+  }
+
+  // Пересчёт свойств + перестановка тела/группы: body.position — это COM,
+  // визуальная группа стоит в центре корпуса (COM - R·COM_local).
+  updateMassProperties(chassisCenter) {
+    // Центр корпуса вычисляется ДО обновления COM: body.position сейчас —
+    // старый COM, а центр корпуса = body.position - R·COM_local.
+    const center = chassisCenter || this._chassisCenterWorld();
+    const props = this._updateMassProperties(this.body);
+    this._placeBodyAtChassisCenter(center);
+    if (this.body.updateAABB) this.body.updateAABB();
+    return props;
+  }
+
+  // Мировая позиция центра корпуса (геометрического центра), а не COM.
+  _chassisCenterWorld() {
+    const cWorld = (this._comLocal || new CANNON.Vec3()).clone();
+    this.body.quaternion.vmult(cWorld, cWorld);
+    return this.body.position.vsub(cWorld);
+  }
+
+  // Поставить COM тела так, чтобы центр корпуса оказался в center.
+  _placeBodyAtChassisCenter(center) {
+    const cWorld = (this._comLocal || new CANNON.Vec3()).clone();
+    this.body.quaternion.vmult(cWorld, cWorld);
+    this.body.position.set(center.x + cWorld.x, center.y + cWorld.y, center.z + cWorld.z);
+    if (this.group) this.group.position.set(center.x, center.y, center.z);
+  }
+
+  // Изменить высоту центра корпуса, сохранив COM-смещение (используется
+  // при выходе из студии редактора).
+  setChassisCenterY(y) {
+    const center = this._chassisCenterWorld();
+    center.y = y;
+    this._placeBodyAtChassisCenter(center);
   }
 
   // Эффективная толщина корпуса (0 при disabled → «виртуальная палуба» 2 см,
@@ -721,7 +960,11 @@ export class Robot {
     const c = chassisCfg(this.mounts);
     const w = wheelsCfg(this.mounts);
     const key = chassisKey(this.mounts);
-    if (!force && key === this._chassisKey) return;
+    if (!force && key === this._chassisKey) {
+      // Габариты не изменились, но детали/масса могли — свойства пересчитываем.
+      this.updateMassProperties();
+      return;
+    }
     this._chassisKey = key;
 
     const hEff = this.chassisHEff();
@@ -735,18 +978,28 @@ export class Robot {
     box.updateBoundingSphereRadius();
     // Касторы: вынос от габарита корпуса (не дальше 9 см от центра)
     const cz = Math.max(0.02, Math.min(0.09, lEff / 2 - 0.03));
-    this.body.shapeOffsets[1].z = cz;
-    this.body.shapeOffsets[2].z = -cz;
-    this.body.updateBoundingRadius();
-    this.body.position.y = chassisYOf(this.mounts);
 
-    // Н34: Обновить массу и инерцию если изменились параметры
-    this.mass = c.mass !== undefined ? c.mass : ROBOT_MASS_DEFAULT;
+    // Сносим шейпы к базовым (несмещённым) офсетам и обновляем базу под новый
+    // габарит: _updateMassProperties сам сдвинет их на -COM.
+    if (this._baseShapeOffsets && this._baseShapeOffsets.length === this.body.shapeOffsets.length) {
+      for (let i = 0; i < this._baseShapeOffsets.length; i++) this.body.shapeOffsets[i].copy(this._baseShapeOffsets[i]);
+    } else {
+      this._baseShapeOffsets = this.body.shapeOffsets.map((o) => o.clone());
+    }
+    const base = this._baseShapeOffsets;
+    base[0].set(0, 0, 0);
+    base[1].set(0, -(hEff / 2 + 0.003), cz);
+    base[2].set(0, -(hEff / 2 + 0.003), -cz);
+    for (let i = 0; i < 3 && i < this.body.shapeOffsets.length; i++) this.body.shapeOffsets[i].copy(base[i]);
+    this.body.updateBoundingRadius();
+
     this.inertiaScale = c.inertiaScale !== undefined ? c.inertiaScale : ROBOT_INERTIA_SCALE;
     this.driveModel = c.driveModel !== undefined ? c.driveModel : 0;
-    this.body.mass = this.mass;
-    this._updateInertia(this.body, c, w);
-    this.body.updateMassProperties();
+    // COM берётся от текущего положения тела, но меняется только Y корпуса;
+    // _updateMassProperties/place ставят body.position = COM, group = центр корпуса.
+    const center = this._chassisCenterWorld();
+    center.y = chassisYOf(this.mounts);
+    this.updateMassProperties(center);
 
     // ── Меши ──
     this.chassisMesh.visible = c.enabled;
@@ -1077,13 +1330,12 @@ export class Robot {
   }
 
   _localToWorld(x, y, z) {
+    // Локальные координаты — в системе корпуса; world-начало — центр корпуса,
+    // а не COM (sensor mounts привязаны к корпусу).
+    const center = this._chassisCenterWorld();
     const q = new THREE.Quaternion(this.body.quaternion.x, this.body.quaternion.y, this.body.quaternion.z, this.body.quaternion.w);
     const v = new THREE.Vector3(x, y, z).applyQuaternion(q);
-    return new THREE.Vector3(
-      this.body.position.x + v.x,
-      this.body.position.y + v.y,
-      this.body.position.z + v.z,
-    );
+    return new THREE.Vector3(center.x + v.x, center.y + v.y, center.z + v.z);
   }
 
   // Целевой угол серво (0..180) — реальный угол догоняет с ограниченной скоростью.
@@ -1116,7 +1368,8 @@ export class Robot {
       this.group.position.set(0, this.chassisY(), 0);
       this.group.quaternion.identity();
     } else {
-      this.group.position.set(this.body.position.x, this.body.position.y, this.body.position.z);
+      // group — визуальный центр корпуса (COM - R·COM_local), а не COM
+      this.group.position.copy(this._chassisCenterWorld());
       this.group.quaternion.set(this.body.quaternion.x, this.body.quaternion.y, this.body.quaternion.z, this.body.quaternion.w);
     }
     // Колёса: вращение вокруг своей оси по накопленному углу
@@ -1130,8 +1383,9 @@ export class Robot {
     const yaw = yawDeg * Math.PI / 180;
     const q = new CANNON.Quaternion();
     q.setFromEuler(0, yaw, 0);
-    this.body.position.set(x, this.chassisY(), z);
     this.body.quaternion.copy(q);
+    // body.position — COM, поэтому ставим центр корпуса и сдвигаем на COM
+    this._placeBodyAtChassisCenter(new CANNON.Vec3(x, this.chassisY(), z));
     this.body.velocity.set(0, 0, 0);
     this.body.angularVelocity.set(0, 0, 0);
     this.body.force.set(0, 0, 0);

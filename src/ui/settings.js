@@ -22,17 +22,11 @@ export function installSettings({ app }) {
   const langSel = document.getElementById('set-lang');
   const noiseSel = document.getElementById('set-noise');
   const slipSel = document.getElementById('set-slip');
-  const massInp = document.getElementById('set-robot-mass');
-  const massVal = document.getElementById('set-robot-mass-val');
-  const inertiaInp = document.getElementById('set-robot-inertia');
-  const inertiaVal = document.getElementById('set-robot-inertia-val');
   const driveModelSel = document.getElementById('set-drive-model');
   const physHzSel = document.getElementById('set-phys-hz');
   const speedSel = document.getElementById('speed-select');
 
   const LS_ROBOT = {
-    mass: 'roboarena3d.robot.mass',
-    inertia: 'roboarena3d.robot.inertia',
     driveModel: 'roboarena3d.robot.driveModel',
   };
 
@@ -70,29 +64,9 @@ export function installSettings({ app }) {
     lsSet(LS.slip, String(v));
   });
 
-  // ── Робот (физика) Н34 ──
-  const savedMass = parseFloat(lsGet(LS_ROBOT.mass, '0.9')) || 0.9;
-  massInp.value = String(savedMass);
-  massVal.textContent = savedMass.toFixed(1);
-  if (app.robot) app.robot.mass = savedMass;
-  massInp.addEventListener('input', () => {
-    const v = parseFloat(massInp.value);
-    massVal.textContent = v.toFixed(1);
-    if (app.robot) app.robot.mass = v;
-    lsSet(LS_ROBOT.mass, String(v));
-  });
-
-  const savedInertia = parseFloat(lsGet(LS_ROBOT.inertia, '1.0')) || 1.0;
-  inertiaInp.value = String(savedInertia);
-  inertiaVal.textContent = savedInertia.toFixed(1);
-  if (app.robot) app.robot.inertiaScale = savedInertia;
-  inertiaInp.addEventListener('input', () => {
-    const v = parseFloat(inertiaInp.value);
-    inertiaVal.textContent = v.toFixed(1);
-    if (app.robot) app.robot.inertiaScale = v;
-    lsSet(LS_ROBOT.inertia, String(v));
-  });
-
+  // ── Робот (физика) ──
+  // Масса и инерция считаются из компоновки робота (корпус + детали),
+  // отдельных слайдеров веса/инерционности нет. Только режим привода.
   const savedDriveModel = parseInt(lsGet(LS_ROBOT.driveModel, '0'), 10) || 0;
   driveModelSel.value = String(savedDriveModel);
   if (app.robot) app.robot.driveModel = savedDriveModel;

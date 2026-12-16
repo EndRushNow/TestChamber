@@ -11,7 +11,7 @@
 // Горячие клавиши: G — режим, Q/E — поворот, Delete — удалить,
 // Ctrl+S — сохранить (просьба 13).
 import * as THREE from 'three';
-import { DEFAULT_MOUNTS } from '../robot/robot.js';
+import { DEFAULT_MOUNTS, defaultPartMass } from '../robot/robot.js';
 import { TransformGizmo } from './gizmo.js';
 import { hideAnimated, showAnimated } from './anim.js';
 import { isoBox, isoCyl, devIcon } from './icons.js';
@@ -579,6 +579,7 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
         html += numRow('Глубина, мм', 'sz', Math.round((p.sz || 0.03) * 1000), 1);
         html += numRow('Высота, мм', 'h', Math.round((p.h || 0.03) * 1000), 1);
       }
+      html += numRow('Масса, кг', 'mass', +(p.mass ?? defaultPartMass).toFixed(3), 0.01, 'min="0" max="50"');
       html += `<div class="num-row"><span class="lb">Цвет</span><input type="color" data-f="color" value="${p.color || '#9aa2b1'}" style="width:40px;height:26px;padding:0"></div>`;
       const bases = servoBaseList();
       html += `<div class="num-row"><span class="lb">Серво</span><select data-f="servo" style="flex:1">
@@ -606,6 +607,7 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       html += numRow('Ширина, мм', 'w', Math.round((c.w || 0.18) * 1000), 2);
       html += numRow('Высота, мм', 'h', Math.round((c.h || 0.075) * 1000), 1);
       html += numRow('Длина, мм', 'l', Math.round((c.l || 0.24) * 1000), 2);
+      html += numRow('Масса, кг', 'mass', +(c.mass ?? DEFAULT_MOUNTS.chassis.mass).toFixed(3), 0.1, 'min="0.1" max="100"');
       // Н33-3: подсказка — в тултипе заголовка
       el.beTitle.title = 'Корпус — обычный блок: размер и цвет меняются здесь; X/Z всегда 0 (центр робота)';
       el.beDel.style.display = 'none';
@@ -674,10 +676,14 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       setV('y', Math.round((p.y || 0) * 1000));
       setV('z', Math.round((p.z || 0) * 1000));
       setV('rotX', p.rotX || 0); setV('rotY', p.rotY || 0); setV('rotZ', p.rotZ || 0);
+      setV('mass', +(p.mass ?? defaultPartMass).toFixed(3));
     } else if (sel.kind === 'wheel') {
       const w = m.wheels;
       setV('track', Math.round((w.track || 0.206) * 1000));
       setV('z', Math.round((w.z || 0) * 1000));
+    } else if (sel.kind === 'chassis') {
+      const c = m.chassis;
+      setV('mass', +(c.mass ?? DEFAULT_MOUNTS.chassis.mass).toFixed(3));
     } else if (sel.kind === 'marker') {
       const rec = markerMeshes[sel.i];
       if (!rec) return;
@@ -704,6 +710,10 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       if (f === 'x' || f === 'y' || f === 'z') p[f] = num(0, -500, 500);
       else if (f === 'rotX' || f === 'rotY' || f === 'rotZ') p[f] = Math.max(-180, Math.min(180, parseFloat(v) || 0));
       else if (f === 'r' || f === 'hgt' || f === 'sx' || f === 'sz' || f === 'h') p[f] = num(20, 4, 120);
+      else if (f === 'mass') {
+        const n = parseFloat(v);
+        p.mass = Number.isFinite(n) ? Math.max(0, Math.min(50, n)) : defaultPartMass;
+      }
       else if (f === 'color') p.color = v;
       else if (f === 'servo') p.servo = parseInt(v, 10) | 0;
       apply();
@@ -723,6 +733,10 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       else if (f === 'w') c.w = num(180, 80, 300);
       else if (f === 'h') c.h = num(75, 30, 140);
       else if (f === 'l') c.l = num(240, 100, 360);
+      else if (f === 'mass') {
+        const n = parseFloat(v);
+        c.mass = Number.isFinite(n) ? Math.max(0.1, Math.min(100, n)) : DEFAULT_MOUNTS.chassis.mass;
+      }
       applyCW();
       status2(c.enabled === false ? 'корпус убран — датчики на «палубе» 2 см' : 'корпус обновлён');
     } else if (sel.kind === 'marker') {
@@ -849,8 +863,8 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     if (!Array.isArray(m.parts)) m.parts = [];
     if (m.parts.length >= 24) { status2('максимум 24 детали'); return; }
     const p = shape === 'cyl'
-      ? { shape, x: 0, y: 0.10, z: 0.02, r: 0.015, hgt: 0.06, rotX: 0, rotY: 0, rotZ: 0, color: '#9aa2b1', servo: -1 }
-      : { shape, x: 0, y: 0.10, z: 0.02, sx: 0.03, sz: 0.03, h: 0.04, rotX: 0, rotY: 0, rotZ: 0, color: '#9aa2b1', servo: -1 };
+      ? { shape, x: 0, y: 0.10, z: 0.02, r: 0.015, hgt: 0.06, rotX: 0, rotY: 0, rotZ: 0, color: '#9aa2b1', servo: -1, mass: defaultPartMass }
+      : { shape, x: 0, y: 0.10, z: 0.02, sx: 0.03, sz: 0.03, h: 0.04, rotX: 0, rotY: 0, rotZ: 0, color: '#9aa2b1', servo: -1, mass: defaultPartMass };
     if (pos) {
       p.x = clampV(pos.x, xlim() + 0.02);
       p.z = clampV(pos.z, zlim() + 0.02);
@@ -938,7 +952,14 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
           pitchDeg: +L.pitchDeg || 0, yawDeg: +L.yawDeg || 0, rollDeg: +L.rollDeg || 0,
         }));
         if (Array.isArray(data.devices)) mm.devices = data.devices.filter((d) => d && TYPE[d.type]);
-        if (Array.isArray(data.parts)) mm.parts = data.parts.filter((p) => p && (p.shape === 'box' || p.shape === 'cyl')).slice(0, 24);
+        if (Array.isArray(data.parts)) {
+          mm.parts = data.parts
+            .filter((p) => p && (p.shape === 'box' || p.shape === 'cyl'))
+            .map((p) => ({ ...p, mass: Number.isFinite(+p.mass) ? +p.mass : defaultPartMass }))
+            .slice(0, 24);
+        }
+        if (mm.chassis && Number.isFinite(+mm.chassis.mass)) mm.chassis.mass = +mm.chassis.mass;
+        else mm.chassis.mass = DEFAULT_MOUNTS.chassis.mass;
         robot.mounts = mm;
         setSel(null);
         applyCW();
@@ -982,6 +1003,7 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
 
   // ── Применение и сохранение ──
   function apply() {
+    robot.updateMassProperties(); // масса/COM/инерция с учётом изменений деталей
     robot.syncMounts(); // пересобирает датчики + детали (в т.ч. на качалках серв)
     try { localStorage.setItem(LS_KEY, JSON.stringify(robot.mounts)); } catch { /* пусто */ }
     syncMarkers();
@@ -1210,7 +1232,7 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     // робот возвращается на арену
     robot.frozen = false;
     robot.studioPose = false;
-    robot.body.position.y = robot.chassisY();
+    robot.setChassisCenterY(robot.chassisY());
     app.rig.scene.add(robot.group);
     app.rig.setOverride(null);
     if (savedMinDist !== null) {
