@@ -544,10 +544,21 @@ class BaseArena {
     bulb.userData.isLamp = true;
     g.add(bulb);
 
-    // PointLight — источник света для датчиков и теней
+    // PointLight — источник света для датчиков и теней.
+    // Реальные тени включены; их количество одновременно активных ограничает
+    // главный цикл (src/main.js) — ближайшие к камере/роботу лампы, чтобы
+    // перемещение ламп/объектов не просаживало FPS.
     const light = new THREE.PointLight(desc.color, desc.intensity, desc.distance, 1.6);
     light.position.y = -0.06;
-    light.castShadow = false; // тени от точечных источников дорогие, используем только для освещения
+    light.castShadow = true;
+    light.shadow.mapSize.set(512, 512);
+    light.shadow.bias = -0.0005;
+    light.shadow.normalBias = 0.03;
+    // Ближняя плоскость карты теней — ближе к лампе, чтобы не терять точность
+    // на близких поверхностях; дальность — до края области свечения.
+    light.shadow.camera.near = 0.05;
+    light.shadow.camera.far = Math.max(0.5, desc.distance + 0.25);
+    light.shadow.camera.updateProjectionMatrix();
     light.userData.isLamp = true;
     g.add(light);
 
@@ -608,6 +619,10 @@ class BaseArena {
     if (h) {
       this._lightGroup.remove(h.group);
       h.bulb.geometry.dispose(); h.bulb.material.dispose();
+      if (h.light && h.light.shadow && h.light.shadow.map) {
+        h.light.shadow.map.dispose();
+        h.light.shadow.map = null;
+      }
       this._lightHandles.splice(i, 1);
     }
     saveLights(this.name, this.lights);
@@ -638,6 +653,12 @@ class BaseArena {
         h.light.color.setHex(d.color);
         h.light.intensity = d.intensity;
         h.light.distance = d.distance;
+        // Тени рисуются в камере карты света: продлеваем её до края свечения,
+        // иначе тени резались бы на фиксированных 500 юнитах.
+        if (h.light.shadow && h.light.shadow.camera) {
+          h.light.shadow.camera.far = Math.max(0.5, d.distance + 0.25);
+          h.light.shadow.camera.updateProjectionMatrix();
+        }
       }
       if (h.glowSprite) {
         h.glowSprite.material.color.setHex(d.color);
@@ -648,6 +669,19 @@ class BaseArena {
     }
     saveLights(this.name, this.lights);
     this.saveSurfaceMap();
+  }
+
+  // Включить/выключить тени конкретной лампы. Им пользуется main.js:
+  // одновременно тени включены только у нескольких ближайших ламп,
+  // остальные светят, но без карты теней.
+  setLightShadow(i, on) {
+    const h = this._lightHandles[i];
+    if (!h || !h.light) return;
+    h.light.castShadow = !!on;
+    if (!on && h.light.shadow && h.light.shadow.map) {
+      h.light.shadow.map.dispose();
+      h.light.shadow.map = null;
+    }
   }
 
   // Н34: сохранить карту поверхностей
@@ -2683,6 +2717,10 @@ class BaseArena {
     // Н29-2b: лампы — освободить геометрии/материалы и убрать контейнер из сцены
     for (const h of this._lightHandles) {
       h.bulb.geometry.dispose(); h.bulb.material.dispose();
+      if (h.light && h.light.shadow && h.light.shadow.map) {
+        h.light.shadow.map.dispose();
+        h.light.shadow.map = null;
+      }
     }
     this._lightHandles = [];
     if (this._lightGroup) { scene.remove(this._lightGroup); this._lightGroup = null; }

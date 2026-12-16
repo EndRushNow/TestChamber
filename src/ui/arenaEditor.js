@@ -35,6 +35,9 @@ const PROP_TYPES = {
   ball:   { label: 'Шар',        shape: 'ball', r: 0.06, color: 0xc9564c, wall: false },
 };
 
+// Ключ штампа лампы: отдельный от препятствий тип (в PROP_TYPES его нет).
+const LIGHT_STAMP_KEY = 'lamp';
+
 // 3D-пиктограммы для чипов выбора объектов
 const CHIP_ICON = {
   crate: isoBox, block: isoBox, wall: isoBox, wallv: isoBox, wall80: isoBox,
@@ -95,6 +98,14 @@ function typeIcon(key, color) {
 }
 
 
+// Иконка лампы для чипа палитры (штамп/перетаскивание — как у объектов)
+const LAMP_ICON = `<svg viewBox="0 0 40 34" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <path d="M20 4 L20 15" stroke="#8b96a5" stroke-width="2" stroke-linecap="round"/>
+  <path d="M9 15 L31 15 L27 21 L13 21 Z" fill="#2a2a2a" stroke="#8b96a5" stroke-width="1" stroke-linejoin="round"/>
+  <circle cx="20" cy="24.5" r="4" fill="#fff2d0"/>
+  <circle cx="20" cy="24.5" r="7.5" fill="none" stroke="#fff2d0" stroke-opacity=".45" stroke-width="1.2"/>
+</svg>`;
+
 // «Круглые» формы: габарит по полу — радиус, а не sx/sz
 const isRound = (s) => s === 'ball' || s === 'cyl' || s === 'cone';
 
@@ -126,6 +137,10 @@ export function createArenaEditor({ app }) {
     <div class="chip-grid" style="grid-template-columns:repeat(3,1fr)">
       ${Object.entries(PROP_TYPES).map(([k, t]) =>
         `<button class="chip type-chip" data-t="${k}" title="${t.label}">${typeIcon(k, '#' + t.color.toString(16).padStart(6, '0'))}<span>${t.label}</span></button>`).join('')}
+    </div>
+    <div class="ap-sec" style="margin-top:8px">Источник света</div>
+    <div class="chip-grid" style="grid-template-columns:1fr">
+      <button class="chip type-chip" data-t="lamp" title="Лампа: клик — штамп (много штук), перетаскивание — поставить одну">${LAMP_ICON}<span>Лампа</span></button>
     </div>
   `;
   tabsBody.appendChild(addPop);
@@ -598,29 +613,52 @@ export function createArenaEditor({ app }) {
       // Клик только включает штамп: следующий ЛКМ по полу поставит объект туда,
       // куда пользователь показывает.
     });
-    btn.addEventListener('pointerdown', (e) => startGhostDrag(e, PROP_TYPES[tk].label, (ev) => {
-      // Н15-4: «вернул карточку обратно в окно» — отпускание над канвасом
-      // обязательно, иначе ставился объект там, где пользователь его не хотел
-      const at = document.elementFromPoint(ev.clientX, ev.clientY);
-      if (at === canvasEl()) {
-        const p = floorPoint(ev);
-        if (p) addPropOfType(tk, { x: p.x, z: p.z });
+    btn.addEventListener('pointerdown', (e) => {
+      // Н32-4: лампа — отдельный подтип (не препятствие): призрак светильника,
+      // а объекта, и при отпускании ставится источник света.
+      if (tk === LIGHT_STAMP_KEY) {
+        startGhostDrag(e, 'Лампа', (ev) => {
+          // Н15-4: «вернул карточку обратно в окно» — отпускание над канвасом
+          // обязательно, иначе ставился источник там, где пользователь его не хотел
+          const at = document.elementFromPoint(ev.clientX, ev.clientY);
+          if (at === canvasEl()) {
+            const p = floorPoint(ev);
+            if (p) addLightAt(p.x, p.z, { quiet: true });
+          }
+          setGhost(null); // драг закончен — 3D-призрак больше не нужен
+        }, (ev) => {
+          if (!ghostMesh || ghostMesh.userData.tk !== tk) setGhost(tk);
+          moveGhost(ev);
+        });
+        return;
       }
-      setGhost(null); // драг закончен — 3D-призрак больше не нужен
-    }, (ev) => {
-      if (!ghostMesh || ghostMesh.userData.tk !== tk) setGhost(tk);
-      moveGhost(ev);
-    }));
+      startGhostDrag(e, PROP_TYPES[tk].label, (ev) => {
+        // Н15-4: «вернул карточку обратно в окно» — отпускание над канвасом
+        // обязательно, иначе ставился объект там, где пользователь его не хотел
+        const at = document.elementFromPoint(ev.clientX, ev.clientY);
+        if (at === canvasEl()) {
+          const p = floorPoint(ev);
+          if (p) addPropOfType(tk, { x: p.x, z: p.z });
+        }
+        setGhost(null); // драг закончен — 3D-призрак больше не нужен
+      }, (ev) => {
+        if (!ghostMesh || ghostMesh.userData.tk !== tk) setGhost(tk);
+        moveGhost(ev);
+      });
+    });
   });
 
   // ── Н9-4: штамп-режим — «нажал на объект — ставь его много раз до ПКМ» ──
   function setStamp(tk) {
     stampMode = tk || null;
+    if (tk === LIGHT_STAMP_KEY) setLightAdd(false); // штамп лампы несовместим с режимом «одна лампа»
     addPop.querySelectorAll('.type-chip').forEach((b) => b.classList.toggle('sel', b.dataset.t === stampMode));
     syncPlateSel(); // Н9-4: плашка ➕ гаснет/горит вместе с режимом сразу
     if (stampMode) {
       setPaste(false); // Н12-4: штамп и вставка-буфер не работают одновременно
-      status2('клик по полю — поставить, ПКМ или Esc — закончить');
+      status2(stampMode === LIGHT_STAMP_KEY
+        ? 'клик по полю — поставить лампу, ПКМ или Esc — закончить'
+        : 'клик по полю — поставить, ПКМ или Esc — закончить');
     } else {
       // Н12-2: призрак обязан исчезнуть вместе со штампом — раньше после
       // ПКМ-выхода полупрозрачный объект оставался стоять на полу
@@ -630,6 +668,55 @@ export function createArenaEditor({ app }) {
   }
 
   // ── Н9-8: призрачный предпросмотр объекта под курсором ──
+  // Призрак лампы (штамп/перетаскивание из палитры) — светильник, а не объект.
+  let lampGhostTexture = null;
+  function getLampGhostTexture() {
+    if (lampGhostTexture) return lampGhostTexture;
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,242,208,1)');
+    g.addColorStop(0.28, 'rgba(255,242,208,.55)');
+    g.addColorStop(1, 'rgba(255,242,208,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    lampGhostTexture = new THREE.CanvasTexture(c);
+    return lampGhostTexture;
+  }
+  function setLightGhost() {
+    const g = new THREE.Group();
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.012, 0.5, 8),
+      new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.7, metalness: 0.2 })
+    );
+    pole.position.y = -0.25;
+    g.add(pole);
+    const shade = new THREE.Mesh(
+      new THREE.SphereGeometry(0.09, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xfff2d0, transparent: true, opacity: 0.95, side: THREE.DoubleSide })
+    );
+    shade.rotation.x = Math.PI;
+    shade.position.y = -0.5;
+    g.add(shade);
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.045, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xfff2d0 })
+    );
+    bulb.position.y = -0.52;
+    g.add(bulb);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: getLampGhostTexture(), color: 0xfff2d0, transparent: true, opacity: 0.75, depthWrite: false,
+    }));
+    glow.position.y = -0.52;
+    glow.scale.set(0.7, 0.7, 0.7);
+    g.add(glow);
+    g.userData.tk = LIGHT_STAMP_KEY;
+    g.userData.lightGhost = true;
+    g.visible = false;
+    app.rig.scene.add(g);
+    ghostMesh = g;
+  }
   function setGhost(tk) {
     if (ghostMesh) {
       app.rig.scene.remove(ghostMesh);
@@ -640,6 +727,7 @@ export function createArenaEditor({ app }) {
       ghostMesh = null;
     }
     if (!tk) return;
+    if (tk === LIGHT_STAMP_KEY) { setLightGhost(); return; }
     const t = PROP_TYPES[tk] || PROP_TYPES.crate;
     let geo;
     if (t.shape === 'ball') geo = new THREE.SphereGeometry(t.r, 16, 10);
@@ -668,6 +756,17 @@ export function createArenaEditor({ app }) {
 
   function moveGhost(e) {
     if (!ghostMesh) return;
+    if (ghostMesh.userData.lightGhost) {
+      const p = e ? floorPoint(e) : null;
+      if (!p) { ghostMesh.visible = false; return; }
+      const a = app.arena;
+      const limX = a.sizeW / 2 - 0.1;
+      const limZ = a.sizeD / 2 - 0.1;
+      const inside = Math.abs(p.x) <= limX && Math.abs(p.z) <= limZ;
+      ghostMesh.visible = inside;
+      if (inside) ghostMesh.position.set(p.x, 1.2, p.z);
+      return;
+    }
     const p = e ? floorPoint(e) : null;
     ghostMesh.visible = !!p;
     if (p) {
@@ -878,6 +977,34 @@ export function createArenaEditor({ app }) {
     save();
     updCount();
     status2(t.label + ' добавлен');
+  }
+
+  // ── Н32-4: источник света — тот же принцип, что у объектов: перетаскивание
+  // карточки ставит одну лампу, клик по чипу включает штамп (много ламп до
+  // ПКМ/Esc). Точка — на полу, высота 1.2 м, параметры по умолчанию. ──
+  function addLightAt(x, z, opts) {
+    const a = app.arena;
+    if (!a) return null;
+    opts = opts || {};
+    // не ставим лампу за бортами (как при установке по кнопке)
+    x = Math.max(-a.sizeW / 2 + 0.1, Math.min(a.sizeW / 2 - 0.1, x));
+    z = Math.max(-a.sizeD / 2 + 0.1, Math.min(a.sizeD / 2 - 0.1, z));
+    if (a.lights.length >= LIGHT_LIMITS.max) {
+      status2(`максимум ${LIGHT_LIMITS.max} ламп`);
+      return null;
+    }
+    const h = a.addLight({
+      x, y: 1.2, z,
+      color: 0xfff2d0,
+      intensity: LIGHT_LIMITS.defI,
+      distance: LIGHT_LIMITS.defDist,
+    });
+    if (!h) return null;
+    renderLightList();
+    if (opts.openSettings) openLightWin(a.lights.length - 1);
+    else if (!opts.quiet) status2('источник света добавлен');
+    else status2(`лампа поставлена (всего ${a.lights.length})`);
+    return h;
   }
 
   // ── Гизмо трансформации выбранного объекта ──
@@ -2545,6 +2672,7 @@ export function createArenaEditor({ app }) {
   let lightAddMode = false;
   function setLightAdd(on) {
     lightAddMode = !!on && !!app.arena;
+    if (lightAddMode) setStamp(null); // не совмещаем с штампом лампы
     el.lplace.classList.toggle('active', lightAddMode);
     el.lplace.innerHTML = bi('bulb') + (lightAddMode ? ' Установить: клик по полю' : ' Установить на поле');
   }
@@ -3230,17 +3358,18 @@ export function createArenaEditor({ app }) {
     if (lightAddMode && app.arena) {
       const p = floorPoint(e);
       if (p) {
-        const a = app.arena;
-        const x = Math.max(-a.sizeW / 2 + 0.1, Math.min(a.sizeW / 2 - 0.1, p.x));
-        const z = Math.max(-a.sizeD / 2 + 0.1, Math.min(a.sizeD / 2 - 0.1, p.z));
-        const h = a.addLight({ x, y: 1.2, z, color: 0xfff2d0, intensity: LIGHT_LIMITS.defI, distance: LIGHT_LIMITS.defDist });
+        const h = addLightAt(p.x, p.z); // кламп по бортам и лимит ламп — внутри
         if (h) {
           setLightAdd(false);
-          renderLightList();
-          openLightWin(a.lights.length - 1); // сразу открыть окно настройки
-          status2('источник света добавлен');
+          openLightWin(app.arena.lights.length - 1); // сразу открыть окно настройки
         }
       }
+      return;
+    }
+    // Н32-4: штамп лампы приоритетнее перетаскивания существующих ламп —
+    // клик по полю ставит новый источник, а не открывает его настройки.
+    if (stampMode === LIGHT_STAMP_KEY) {
+      if (pickLamp(e) < 0 && pickProp(e) < 0 && lastMouse) addLightAt(lastMouse.x, lastMouse.z, { quiet: true });
       return;
     }
     // Н32-1: лампы — клик открывает окно настроек, драг двигает лампу.
@@ -3352,7 +3481,7 @@ export function createArenaEditor({ app }) {
       return;
     }
     // Н9-4: штамп — ЛКМ по свободному полу ставит копию и ждёт следующую;
-    // клик по объекту проваливается в обычный выбор/редактирование
+    // клик по объекту проваливается в обычный выбор/редактирование.
     if (stampMode && pickProp(e) < 0) {
       if (lastMouse) addPropOfType(stampMode, { x: lastMouse.x, z: lastMouse.z }, true);
       return;
@@ -4418,6 +4547,7 @@ export function createArenaEditor({ app }) {
     el.tool.value = 'brush';
     routeMode = false;
     if (el.rcpadd) setCpAdd(false); // Н19-5: режим «клик ставит чекпоинт» тоже погасить
+    setLightAdd(false); // Н32-4: режим установки света не переживает закрытие
     closeRouteWin(); // Н31-1: окно маркера не переживает закрытие редактора
     routeDrag = null; routePress = null;
     lightMode = false; // Н32-1: лампы тоже

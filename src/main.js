@@ -403,6 +403,78 @@ function updateSurfaceFriction() {
   }
 }
 
+// ── Тени ламп: не больше N одновременно активных ──
+// Тени PointLight (6 кубов × 512) дороги: при перемещении ламп и объектов
+// пересчёт карт всех ламп просаживает FPS. Включаем тени только у нескольких
+// ламп, ближайших к камере (в режиме follow — к роботу), остальные светят
+// без карты. Тени сами пересчитываются три.js каждый кадр, поэтому драг
+// лампы/объектов обновляется без ручного вызова.
+const LAMP_SHADOW_LIMIT = 4;
+// 10% запаса на границе «4-я/5-я лампа»: иначе при дрожании камеры
+// карты теней пересоздавались бы каждый кадр.
+const LAMP_SHADOW_MARGIN = 0.1;
+const _lampShadowPos = new THREE.Vector3();
+const _lampShadowRef = new THREE.Vector3();
+let _lampShadowHandles = null;
+let _lampShadowCount = -1;
+let _lampShadowEnabled = new Set(); // Set<handle> — индексы «съезжают» при удалении
+
+function updateLampShadows() {
+  const arena = app.arena;
+  const handles = arena && arena._lightHandles;
+  if (!handles || !handles.length || !app.rig) return;
+  const rig = app.rig;
+  // смена арены, добавление/удаление ламп — полный пересчёт
+  if (_lampShadowHandles !== handles || _lampShadowCount !== handles.length) {
+    _lampShadowHandles = handles;
+    _lampShadowCount = handles.length;
+    _lampShadowEnabled = new Set();
+  } else {
+    // лампа удалена, а на её место сразу добавлена другая (то же число) —
+    // старый handle уже не в сцене: сбрасываем набор, чтобы тени не висели
+    // на удалённом объекте и не переезжали на чужой индекс
+    let stale = false;
+    for (const h of _lampShadowEnabled) if (!handles.includes(h)) { stale = true; break; }
+    if (stale) _lampShadowEnabled = new Set();
+  }
+  const src = (rig.mode === 'follow' && app.robot && app.robot.body)
+    ? app.robot.body.position
+    : rig.camera.position;
+  _lampShadowRef.set(src.x, src.y, src.z);
+  const ranked = [];
+  for (let i = 0; i < handles.length; i++) {
+    const h = handles[i];
+    if (!h || !h.light) continue;
+    const p = h.group ? h.group.getWorldPosition(_lampShadowPos) : _lampShadowPos.set(h.desc.x, h.desc.y, h.desc.z);
+    const dx = p.x - _lampShadowRef.x, dy = p.y - _lampShadowRef.y, dz = p.z - _lampShadowRef.z;
+    ranked.push({ h, i, d: Math.sqrt(dx * dx + dy * dy + dz * dz) });
+  }
+  ranked.sort((a, b) => a.d - b.d);
+  const desired = new Set(ranked.slice(0, LAMP_SHADOW_LIMIT).map((o) => o.h));
+  const sameSet = _lampShadowEnabled.size === desired.size
+    && ranked.every((o) => _lampShadowEnabled.has(o.h) === desired.has(o.h));
+  let next = desired;
+  if (!sameSet) {
+    // набор меняется только с явным запасом по расстоянию — иначе карты
+    // теней будут пересоздаваться на границе 4/5 каждый кадр
+    const enabledRanked = ranked.filter((o) => _lampShadowEnabled.has(o.h));
+    const disabledRanked = ranked.filter((o) => !_lampShadowEnabled.has(o.h));
+    const farthest = enabledRanked.length ? enabledRanked[enabledRanked.length - 1].d : Infinity;
+    const nearest = disabledRanked.length ? disabledRanked[0].d : Infinity;
+    if (!(nearest < farthest * (1 - LAMP_SHADOW_MARGIN))) next = _lampShadowEnabled;
+  }
+  let changed = false;
+  for (const o of ranked) {
+    const on = next.has(o.h);
+    if (o.h.light.castShadow !== on) {
+      arena.setLightShadow(o.i, on);
+      changed = true;
+    }
+  }
+  _lampShadowEnabled = new Set(next);
+  if (changed) rig.renderer.shadowMap.needsUpdate = true;
+}
+
 // ── Главный цикл ──
 function stepOnce() {
   for (const r of app.robots) r.robot.prePhysics(PHYS_H);
@@ -441,6 +513,7 @@ function tick(t) {
   if (app.telemetry) app.telemetry.tick(dt); // графики телеметрии (свой темп сэмплов)
   renderJudge();
   app.rig.update(dt);
+  updateLampShadows();
   app.rig.render();
 }
 
