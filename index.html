@@ -1,0 +1,2430 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TESTCHAMBER — симулятор роботов</title>
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<meta name="theme-color" content="#000000">
+<link rel="stylesheet" href="vendor/codemirror/codemirror.min.css">
+<style>
+  /* ════════════════════════════════════════════════════════════════════
+     TESTCHAMBER — тёмная тема в духе Spotify: настоящие чёрные поверхности
+     (#000/#121212/#181818), яркий зелёный акцент #1ed760, узорные фоны
+     (точки, диагонали, свечения) и пружинные анимации всех слоёв.
+     Светлая тема — белая с тем же зелёным акцентом.
+     Все прежние селекторы и раскладочные правила сохранены — JS как раньше.
+     ════════════════════════════════════════════════════════════════════ */
+  :root {
+    /* Н33-6: нативные контролы (чекбоксы, спиннеры) в тёмной теме без
+       color-scheme рисовались БЕЛЫМИ — «белый квадрат» в окне объекта */
+    color-scheme: dark;
+    --bg: #121212;
+    --bg2: #181818;
+    --bg3: #232323;
+    --bg4: #2e2e2e;
+    --bg-top: #000000;
+    --line: #2a2a2a;
+    --line2: #3e3e3e;
+    --text: #ffffff;
+    --muted: #b3b3b3;
+    --accent: #1ed760;
+    --accent-hover: #1fdf64;
+    --accent-strong: #3be477;
+    --accent-soft: rgba(30, 215, 96, .14);
+    --accent-soft2: rgba(30, 215, 96, .28);
+    --accent2: #2dd4bf;
+    --accent3: #e8c34a;
+    --on-accent: #000000;
+    --danger: #f2555a;
+    --ok: #1ed760;
+    --warn: #fbbf24;
+    --info: #4dd4ac;
+    --mono: Consolas, Menlo, "Courier New", monospace;
+    --glow: 0 0 18px rgba(30, 215, 96, .38);
+    /* Панели над WebGL почти непрозрачны: backdrop-blur на часто
+       обновляемых панелях (судейство/телеметрия) не ставим — тормозит кадр.
+       Blur включён только для статичных поповеров и модалок. */
+    --panel: rgba(24, 24, 24, .96);
+    --viewport-bg: #0a0a0a;
+    --shadow: 0 18px 48px rgba(0, 0, 0, .55), 0 4px 16px rgba(0, 0, 0, .38);
+    --dot: rgba(255, 255, 255, .055);
+    --hatch: rgba(255, 255, 255, .022);
+    --glow-a: rgba(30, 215, 96, .17);
+    --glow-b: rgba(45, 212, 191, .1);
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --bg: #f4f4f4;
+    --bg2: #ffffff;
+    --bg3: #ececec;
+    --bg4: #e0e0e0;
+    --bg-top: #ffffff;
+    --line: #dedede;
+    --line2: #c6c6c6;
+    --text: #121212;
+    --muted: #5c5c5c;
+    --accent: #1db954;
+    --accent-hover: #1ed760;
+    --accent-strong: #169c46;
+    --accent-soft: rgba(29, 185, 84, .12);
+    --accent-soft2: rgba(29, 185, 84, .22);
+    --accent2: #0d9488;
+    --accent3: #9a6700;
+    --on-accent: #ffffff;
+    --danger: #d3353b;
+    --ok: #169c46;
+    --warn: #d97706;
+    --info: #0d9488;
+    --glow: 0 0 14px rgba(29, 185, 84, .28);
+    --panel: rgba(255, 255, 255, .96);
+    --viewport-bg: #dcdcdc;
+    --shadow: 0 18px 48px rgba(18, 18, 18, .16), 0 4px 14px rgba(18, 18, 18, .1);
+    --dot: rgba(18, 18, 18, .06);
+    --hatch: rgba(18, 18, 18, .03);
+    --glow-a: rgba(29, 185, 84, .12);
+    --glow-b: rgba(13, 148, 136, .08);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
+    background:
+      radial-gradient(900px 520px at 88% -12%, var(--glow-a), transparent 60%),
+      radial-gradient(760px 520px at -12% 112%, var(--glow-b), transparent 60%),
+      radial-gradient(var(--dot) 1px, transparent 1.5px),
+      linear-gradient(180deg, var(--bg2), var(--bg));
+    background-size: auto, auto, 22px 22px, auto;
+    display: grid; grid-template-rows: auto 1fr auto; height: 100vh; overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* Скроллбары в стиле интерфейса (везде, где есть прокрутка) */
+  * { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
+  *::-webkit-scrollbar { width: 8px; height: 8px; }
+  *::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 5px; }
+  *::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+  *::-webkit-scrollbar-track { background: transparent; }
+
+  button, select, input[type=checkbox] { accent-color: var(--accent); }
+  /* Н33-6: чекбоксы рисуем сами — нативный неотмеченный квадрат был белым
+     в тёмной теме и выглядел как артефакт. Единый вид в обеих темах. */
+  input[type=checkbox] {
+    appearance: none; -webkit-appearance: none;
+    width: 16px; height: 16px; flex: none; margin: 0;
+    background: var(--bg3); border: 1px solid var(--line2); border-radius: 5px;
+    cursor: pointer; display: inline-grid; place-items: center;
+    transition: background .14s, border-color .14s;
+  }
+  input[type=checkbox]:hover { border-color: var(--accent); }
+  input[type=checkbox]:checked { background: var(--accent); border-color: transparent; }
+  input[type=checkbox]:checked::after {
+    content: ''; width: 8px; height: 4px; margin-top: -2px;
+    border: 2px solid var(--on-accent); border-top: 0; border-right: 0;
+    transform: rotate(-45deg);
+  }
+  input[type=checkbox]:disabled { opacity: .4; cursor: default; }
+  /* Н32-3: ЕДИНЫЙ стандарт всех кнопок — текстовые 28px/12px, иконочные
+     28×28 (.ibtn), угловые мини-крестики 22×22 (.pop-x/#tele-cfg).
+     Исключения-«плитки» (.plate/.chip/.add-card/.ac-role-pick) и чип
+     аккаунта — составные элементы, не обычные кнопки. */
+  button, select {
+    background: var(--bg3); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer;
+    height: 28px;
+    transition: border-color .14s, background .14s, color .14s, box-shadow .14s, transform .1s;
+  }
+  button:hover, select:hover { border-color: var(--accent); background: var(--accent-soft); }
+  button:active, select:active { transform: translateY(1px); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.primary {
+    background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 700;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 2px 10px rgba(30, 215, 96, .2);
+  }
+  button.primary:hover {
+    background: var(--accent); filter: brightness(1.06);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .34), 0 4px 16px rgba(30, 215, 96, .28);
+  }
+  button.warn { border-color: var(--danger); color: var(--danger); background: transparent; }
+  button.warn:hover { background: rgba(242, 85, 90, .1); border-color: var(--danger); }
+  button.ibtn { width: 28px; padding: 0; text-align: center; flex: none; display: inline-grid; place-items: center; }
+  button.ibtn svg { width: 16px; height: 16px; vertical-align: middle; }
+  button.ibtn.off { opacity: .42; }
+  button.ibtn[disabled] { opacity: .34; cursor: default; }
+  button.ibtn[disabled]:hover { border-color: var(--line); background: var(--bg3); }
+  button.active {
+    border-color: var(--accent); color: var(--on-accent); background: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent-soft2), 0 2px 8px rgba(30, 215, 96, .18);
+  }
+  button.active svg { color: var(--on-accent); }
+  select { padding: 3px 8px; }
+  label.chk { color: var(--muted); font-size: 12px; display: flex; gap: 5px; align-items: center; }
+
+  /* ── Верхняя панель ── */
+  #topbar {
+    display: flex; align-items: center; gap: 8px; padding: 8px 16px;
+    background: var(--bg2);
+    border-bottom: 1px solid var(--line); flex-wrap: wrap; position: relative; z-index: 20;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, .02);
+  }
+  /* Современная деталь: тонкая зелёная линия-подсветка под тулбаром */
+  #topbar::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
+    background: linear-gradient(90deg, transparent,
+      rgba(30, 215, 96, .55) 18%, rgba(94, 234, 212, .4) 55%, rgba(30, 215, 96, .55) 82%, transparent);
+    opacity: .8; pointer-events: none;
+  }
+  #topbar .logo {
+    display: inline-flex; align-items: center; gap: 9px;
+    font-family: var(--mono); font-weight: 700; font-size: 15px; letter-spacing: 1.6px;
+    margin-right: 8px; white-space: nowrap; text-transform: uppercase;
+  }
+  #topbar .logo .logo-img {
+    width: 30px; height: 30px; display: block; flex: none;
+    filter: drop-shadow(0 0 7px rgba(30, 215, 96, .32));
+  }
+  [data-theme="light"] #topbar .logo .logo-img { filter: none; }
+  #topbar .logo b { color: var(--accent); text-shadow: 0 0 14px rgba(30, 215, 96, .24); }
+  [data-theme="light"] #topbar .logo b { text-shadow: none; }
+  .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; flex: none; }
+  .flex-spacer { flex: 1; }
+  /* Активный робот: селект и кнопки — одной строкой, как остальной тулбар */
+  .robot-manager { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+  #robot-select { min-width: 132px; max-width: 200px; }
+  #compile-status {
+    font-size: 12px; color: var(--muted); white-space: nowrap;
+    padding: 4px 13px; border-radius: 7px; background: var(--bg3); border: 1px solid var(--line);
+    max-width: 320px; overflow: hidden; text-overflow: ellipsis; height: 27px; line-height: 18px;
+  }
+  #compile-status.err { color: #ff9ea2; border-color: var(--danger); background: rgba(242, 85, 90, .12); }
+  #compile-status.ok {
+    color: #7ddd9a; border-color: rgba(126, 231, 135, .55); background: rgba(74, 222, 128, .1);
+    box-shadow: inset 0 0 0 1px rgba(126, 231, 135, .08);
+  }
+  [data-theme="light"] #compile-status.err { color: #b91c1c; }
+  [data-theme="light"] #compile-status.ok { color: #15803d; }
+
+  /* ── Чип аккаунта в тулбаре ── */
+  .account-chip {
+    display: inline-flex; align-items: center; gap: 10px; height: 48px;
+    padding: 3px 16px 3px 4px; border-radius: 24px; background: var(--bg3);
+    border: 1px solid var(--line); flex: none;
+  }
+  .account-chip:hover {
+    border-color: var(--accent); background: var(--accent-soft);
+    box-shadow: 0 0 0 1px var(--accent-soft2);
+  }
+  .ac-avatar {
+    width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+    font-weight: 700; font-size: 14px; color: var(--on-accent); background: var(--accent); flex: none;
+    letter-spacing: .3px;
+  }
+  .ac-avatar svg { width: 22px; height: 22px; color: var(--on-accent); }
+  .account-chip[data-role=student] .ac-avatar { background: var(--info); color: #04222b; }
+  .account-chip[data-role=teacher] .ac-avatar { background: var(--accent3); color: #2b1d04; }
+  .account-chip[data-role=guest] .ac-avatar { background: var(--bg4); }
+  .account-chip[data-role=guest] .ac-avatar svg { color: var(--muted); }
+  .ac-meta { display: flex; flex-direction: column; line-height: 1.15; text-align: left; }
+  .ac-name { font-size: 12.5px; font-weight: 600; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ac-role { font-size: 9.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+  .account-chip.signed .ac-role { color: var(--accent2); }
+
+  /* ── Анимированные выпадающие списки тулбара (Н8-4) ── */
+  .dd { position: relative; display: inline-flex; }
+  .dd-src { display: none !important; }
+  .dd-btn {
+    display: inline-flex; align-items: center; justify-content: space-between; gap: 7px;
+    min-width: 132px; max-width: 240px; text-align: left;
+  }
+  .dd-btn[disabled] { opacity: .34; cursor: default; }
+  .dd-btn[disabled]:hover { border-color: var(--line); background: var(--bg3); }
+  .dd-arrow { font-size: 10px; color: var(--muted); transition: transform .16s ease; }
+  .dd-btn.open { border-color: var(--accent); }
+  .dd-btn.open .dd-arrow { transform: rotate(180deg); }
+  .dd-menu {
+    position: absolute; top: calc(100% + 6px); left: 0; min-width: 100%; width: max-content;
+    background: var(--panel); border: 1px solid var(--line2); border-radius: 12px;
+    padding: 5px; z-index: 80; box-shadow: var(--shadow);
+    display: none; animation: ddIn .16s ease-out;
+  }
+  .dd-menu.closing { animation: ddOut .14s ease-in forwards; }
+  @keyframes ddIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
+  @keyframes ddOut { to { opacity: 0; transform: translateY(-4px) scale(.98); } }
+  .dd-opt {
+    display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px;
+    padding: 7px 11px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer;
+    transition: background .1s;
+  }
+  .dd-opt:hover { background: var(--accent-soft); }
+  .dd-opt.sel { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  /* ── Основная область ── */
+  #main { display: grid; grid-template-columns: 1fr; min-height: 0; position: relative; }
+  #viewport-pane { position: relative; min-width: 0; min-height: 0; background: var(--viewport-bg); }
+  /* ── Подсветка как в Arduino IDE 2 (Arduino dark / Arduino default) ──
+     типы — бирюзовый, управляющие ключевые слова — сиреневый, функции —
+     оранжевый, строки/числа/константы — светлая бирюза, комментарии — серый */
+  .cm-s-default .cm-arduino-type { color: #0ca1a6; }
+  .cm-s-default .cm-arduino-control { color: #c586c0; }
+  .cm-s-default .cm-arduino-meta { color: #c586c0; }
+  .cm-s-default .cm-arduino-fn { color: #f39c12; }
+  .cm-s-default .cm-arduino-def { color: #f39c12; font-weight: 600; }
+  .cm-s-default .cm-arduino-const { color: #7fcbcd; }
+  .cm-s-default .cm-keyword { color: #c586c0; }
+  .cm-s-default .cm-atom { color: #7fcbcd; }
+  .cm-s-default .cm-number { color: #7fcbcd; }
+  .cm-s-default .cm-def { color: #f39c12; }
+  .cm-s-default .cm-variable { color: #dae3e3; }
+  .cm-s-default .cm-variable-2 { color: #0ca1a6; }
+  .cm-s-default .cm-comment { color: #7f8c8d; font-style: italic; }
+  .cm-s-default .cm-string, .cm-s-default .cm-string-2 { color: #7fcbcd; }
+  .cm-s-default .cm-meta { color: #c586c0; }
+  .cm-s-default .cm-operator, .cm-s-default .cm-bracket { color: #dae3e3; }
+  [data-theme="light"] .cm-s-default .cm-arduino-type { color: #00979d; }
+  [data-theme="light"] .cm-s-default .cm-arduino-control { color: #728e00; }
+  [data-theme="light"] .cm-s-default .cm-arduino-meta { color: #9e846d; }
+  [data-theme="light"] .cm-s-default .cm-arduino-fn { color: #d35400; }
+  [data-theme="light"] .cm-s-default .cm-arduino-def { color: #d35400; }
+  [data-theme="light"] .cm-s-default .cm-arduino-const { color: #005c5f; }
+  [data-theme="light"] .cm-s-default .cm-keyword { color: #728e00; }
+  [data-theme="light"] .cm-s-default .cm-atom { color: #005c5f; }
+  [data-theme="light"] .cm-s-default .cm-number { color: #005c5f; }
+  [data-theme="light"] .cm-s-default .cm-def { color: #d35400; }
+  [data-theme="light"] .cm-s-default .cm-variable { color: #434f54; }
+  [data-theme="light"] .cm-s-default .cm-variable-2 { color: #00979d; }
+  [data-theme="light"] .cm-s-default .cm-comment { color: #8a9a9a; }
+  [data-theme="light"] .cm-s-default .cm-string,
+  [data-theme="light"] .cm-s-default .cm-string-2 { color: #005c5f; }
+  [data-theme="light"] .cm-s-default .cm-meta { color: #728e00; }
+  [data-theme="light"] .cm-s-default .cm-operator,
+  [data-theme="light"] .cm-s-default .cm-bracket { color: #434f54; }
+  /* Активная строка — как editor.lineHighlightBackground в Arduino IDE */
+  .CodeMirror .cm-active-line { background: rgba(30, 215, 96, .055); }
+  [data-theme="light"] .CodeMirror .cm-active-line { background: rgba(0, 129, 132, .06); }
+  .CodeMirror-cursor { border-left: 2px solid var(--accent); }
+  .CodeMirror-selected { background: rgba(0, 129, 132, .45) !important; }
+  [data-theme="light"] .CodeMirror-selected { background: rgba(127, 203, 205, .55) !important; }
+  .CodeMirror-matchingbracket { color: var(--accent) !important; border-bottom: 1px solid var(--accent); }
+  #editor-status {
+    display: flex; align-items: center; gap: 8px; padding: 8px 11px;
+    border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); background: var(--bg);
+  }
+  #editor-status .err { color: var(--danger); }
+  #editor-status .ok { color: var(--ok); }
+  #editor-status button, #editor-status select { font-size: 12px; padding: 3px 9px; height: 28px; }
+  #editor-msg { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Н31-4: автодополнение кода (src/ui/codecomplete.js) — список под курсором,
+    fixed-позиционирование по cm.cursorCoords(…, 'window') */
+  .cc-pop {
+    position: fixed; z-index: 80; min-width: 220px; max-width: 360px; max-height: 264px;
+    overflow-y: auto; background: var(--panel); border: 1px solid var(--line2);
+    border-radius: 10px; box-shadow: var(--shadow); padding: 4px;
+    font-family: var(--mono); font-size: 12px;
+  }
+  .cc-item { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 7px; cursor: pointer; }
+  .cc-item.sel { background: var(--accent-soft); }
+  .cc-item.sel .cc-label { color: var(--accent); }
+  .cc-kind {
+    flex: none; width: 16px; height: 16px; display: inline-grid; place-items: center;
+    font-size: 10px; font-weight: 700; border-radius: 4px; background: var(--bg4); color: var(--muted);
+  }
+  .cc-kind.k-fn, .cc-kind.k-method { color: var(--accent); }
+  .cc-kind.k-const { color: #e8c34a; }
+  .cc-kind.k-var { color: #9cdcfe; }
+  .cc-kind.k-type { color: #5eead4; }
+  [data-theme="light"] .cc-kind.k-const { color: #9a6700; }
+  [data-theme="light"] .cc-kind.k-var { color: #001080; }
+  [data-theme="light"] .cc-kind.k-type { color: #0d9488; }
+  .cc-label { color: var(--text); white-space: nowrap; }
+  .cc-desc { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--sans, inherit); }
+
+  /* Н31-4: менеджер библиотек — поповер над тулбаром editor-float */
+  #libs-pop {
+    position: absolute; bottom: 100%; left: 0; margin-bottom: 8px; width: 252px; max-width: calc(100vw - 32px);
+    background: var(--panel); border: 1px solid var(--line2); border-radius: 13px;
+    padding: 12px 14px; font-size: 13px; z-index: 10; box-shadow: var(--shadow);
+    animation: popIn .34s cubic-bezier(.22, 1, .36, 1);
+  }
+  .editor-float #libs-pop { position: absolute; }
+  #libs-pop.closing { animation: popOut .16s ease-in forwards; }
+  #libs-pop h5 { margin: 0 0 8px; font-size: 13px; }
+  #libs-pop .lib-row { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; margin: 8px 0; cursor: pointer; }
+  #libs-pop .lib-row input { grid-row: span 2; width: 16px; height: 16px; }
+  #libs-pop .lib-name { font-family: var(--mono); font-weight: 700; font-size: 12px; color: var(--text); }
+  #libs-pop .lib-desc { grid-column: 2; font-size: 11px; color: var(--muted); line-height: 1.35; }
+  #libs-pop .ap-hint { font-size: 11px; color: var(--muted); margin-top: 8px; border-top: 1px solid var(--line); padding-top: 7px; }
+
+  #viewport-pane { position: relative; min-width: 0; min-height: 0; background: var(--viewport-bg); }
+  #viewport-pane canvas { display: block; }
+
+  /* ── Legacy styles removed - now using .win-judge and .win-telemetry ── */
+
+  /* Н31-7: шестерёнка выбора каналов + поповер над панелью. */
+  #tele-cfg {
+    margin-left: auto; width: 22px; height: 22px; padding: 0; flex: none;
+    border: none; background: transparent; color: var(--muted); border-radius: 6px;
+    display: inline-grid; place-items: center; pointer-events: auto;
+  }
+  #tele-cfg svg { width: 14px; height: 14px; }
+  #tele-cfg:hover { color: var(--text); background: var(--bg4); }
+  #tele-cfg.active { color: var(--accent); }
+  #tele-chpop {
+    position: absolute; bottom: calc(100% + 8px); right: 0; width: 190px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 11px;
+    padding: 8px 11px; box-shadow: var(--shadow); pointer-events: auto; z-index: 6;
+    animation: popIn .16s ease-out;
+  }
+  #tele-chpop.closing { animation: popOut .14s ease-in forwards; }
+  #tele-chpop h6 {
+    margin: 0 0 6px; font-size: 10px; text-transform: uppercase; letter-spacing: .6px;
+    color: var(--muted); font-family: var(--mono); font-weight: 700;
+  }
+  #tele-chpop label.chk { margin: 5px 0; color: var(--text); cursor: pointer; }
+  #tele-chpop label.chk i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+  #judge-events .good { color: var(--ok); }
+
+  /* ── Панели редакторов (арена и модель робота) — теперь используют .win систему ── */
+  /* Старые стили отключены для .win окон, оставлены для совместимости поповеров */
+  #arena-panel:not(.win), #builder-panel:not(.win) {
+    position: absolute; top: 12px; right: 12px; width: 282px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 13px;
+    padding: 12px 14px; font-size: 13px; z-index: 6; box-shadow: var(--shadow);
+  }
+  #builder-panel:not(.win) { max-height: calc(100% - 24px); overflow-y: auto; }
+  #arena-panel:not(.win) h4, #builder-panel:not(.win) h4 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); font-weight: 700; font-family: var(--mono); }
+  #arena-panel:not(.win) .ap-title, #builder-panel:not(.win) .ap-title { font-weight: 600; margin-bottom: 6px; }
+
+  /* ── Плашки (пластины) редакторов: добавить / рисовать / сохранить ── */
+  .plate-row { display: flex; gap: 6px; margin: 8px 0; }
+  .plate {
+    flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    height: auto; padding: 8px 2px 6px; border-radius: 10px;
+    font: inherit; font-size: 11px; line-height: 1.2; color: var(--muted);
+    background: var(--bg3); border: 1px solid var(--line); cursor: pointer;
+    transition: border-color .14s, background .14s, color .14s, transform .1s;
+  }
+  .plate .ic { font-size: 16px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+  .plate .ic svg { width: 20px; height: 20px; display: block; }
+  /* Inline-иконка внутри текстовой кнопки (тот же контурный стиль, что тулбар) */
+  .bi { width: 15px; height: 15px; vertical-align: -3px; margin-right: 5px; flex: none; }
+  .plate:hover { border-color: var(--accent); color: var(--text); background: var(--bg4); transform: translateY(-1px); }
+  .plate:active { transform: translateY(0); }
+  .plate.sel, .plate.active { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+
+  /* ── Меню-поповеры плашек и окно редактирования выбранного объекта ── */
+  .pop, .eedit {
+    position: absolute; top: 12px; width: 268px;
+    background: var(--panel); border: 1px solid var(--line2); border-radius: 13px;
+    padding: 12px 14px; font-size: 13px; z-index: 7;
+    box-shadow: var(--shadow);
+    animation: popIn .18s ease-out;
+  }
+  .pop { right: 24px; }
+  .eedit { right: 24px; max-height: calc(100% - 24px); overflow-y: auto; }
+  /* Одинаковая толщина поповеров и окна редактирования: тонкий
+     скроллбар + стабильный отступ под него — контент не «прыгает» по ширине */
+  .pop, .eedit, #arena-panel:not(.win), #builder-panel:not(.win) {
+    scrollbar-width: thin; scrollbar-color: var(--line2) transparent;
+  }
+  .eedit { scrollbar-gutter: stable; }
+  .pop::-webkit-scrollbar, .eedit::-webkit-scrollbar,
+  #arena-panel:not(.win)::-webkit-scrollbar, #builder-panel:not(.win)::-webkit-scrollbar { width: 6px; }
+  .pop::-webkit-scrollbar-thumb, .eedit::-webkit-scrollbar-thumb,
+  #arena-panel:not(.win)::-webkit-scrollbar-thumb, #builder-panel:not(.win)::-webkit-scrollbar-thumb {
+    background: var(--line2); border-radius: 3px;
+  }
+  .pop::-webkit-scrollbar-track, .eedit::-webkit-scrollbar-track,
+  #arena-panel:not(.win)::-webkit-scrollbar-track, #builder-panel:not(.win)::-webkit-scrollbar-track { background: transparent; }
+  .pop.closing, .eedit.closing { animation: popOut .16s ease-in forwards; }
+  /* Судейство, телеметрия и панели редакторов: появление и уход */
+  #judge, #telemetry, #arena-panel:not(.win), #builder-panel:not(.win) { animation: panelIn .18s ease-out; }
+  #judge.closing, #telemetry.closing,
+  #arena-panel:not(.win).closing, #builder-panel:not(.win).closing { animation: panelOut .16s ease-in forwards; }
+  .pop h5, .eedit h5 { margin: 0 0 6px; font-size: 13px; }
+  /* Кнопка ✕ в углу поповера/окна редактирования (просьба 6) */
+  .pop-x {
+    position: absolute; top: 6px; right: 7px; width: 22px; height: 22px;
+    padding: 0; line-height: 1; font-size: 12px; color: var(--muted);
+    background: transparent; border: none; cursor: pointer; border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .pop-x svg { width: 15px; height: 15px; display: block; }
+  .pop-x:hover { color: var(--text); background: var(--bg4); }
+  /* Призрак перетаскивания карточки из окна добавления на вьюпорт (просьба 7) */
+  .drag-ghost {
+    position: fixed; z-index: 60; pointer-events: none;
+    padding: 5px 11px; font-size: 12px; color: var(--text);
+    background: var(--panel); border: 1px solid var(--accent);
+    border-radius: 9px; box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  }
+  .eedit h5 { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+
+  /* ap-* внутри поповеров и окна редактирования (как в панелях) */
+  .pop .ap-sec, .eedit .ap-sec {
+    margin: 10px 0 4px; font-size: 11px; font-weight: 700; letter-spacing: .5px;
+    text-transform: uppercase; color: var(--muted);
+    border-bottom: 1px solid var(--line); padding-bottom: 4px;
+  }
+  .pop .ap-lbl, .eedit .ap-lbl { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin: 6px 0; flex-wrap: wrap; }
+  .pop .ap-lbl select, .eedit .ap-lbl select { flex: 1; min-width: 0; height: 28px; padding: 2px 6px; font-size: 12px; }
+  .pop .ap-lbl input[type=range], .eedit .ap-lbl input[type=range] { flex: 1; min-width: 60px; }
+  .pop .ap-lbl input[type=color], .eedit .ap-lbl input[type=color] { width: 30px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
+  .pop .ap-row, .eedit .ap-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+  .pop .ap-row button, .eedit .ap-row button { font-size: 12px; padding: 3px 9px; height: 28px; }
+  /* Н12-5: ряд-«стопка» (кнопки очистки в окне «Поле»): каждая кнопка —
+     своя строка во всю ширину поповера. Размер не зависит от надписи,
+     поэтому «Точно?» и возврат текста не двигают соседей (раньше подписи
+     115+118px не влезали в 240px и переносились, а «Точно?» — влезала). */
+  .pop .ap-row.ap-col, .eedit .ap-row.ap-col,
+  #arena-panel .ap-row.ap-col, #builder-panel .ap-row.ap-col {
+    display: grid; grid-template-columns: 1fr; flex-wrap: nowrap;
+  }
+  .pop .ap-row.ap-col button, .eedit .ap-row.ap-col button,
+  #arena-panel .ap-row.ap-col button, #builder-panel .ap-row.ap-col button {
+    width: 100%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .pop .ap-val, .eedit .ap-val { font-size: 12px; color: var(--text); min-width: 44px; text-align: right; }
+  .pop .ap-hint, .eedit .ap-hint { font-size: 11px; color: var(--muted); margin-top: 6px; }
+  .pop .chip-grid, .eedit .chip-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 6px 0; }
+
+  /* числовая строка окна редактирования: подпись + поле */
+  .num-row { display: flex; align-items: center; gap: 6px; margin: 5px 0; }
+  .num-row .lb { flex: 1; font-size: 12px; color: var(--muted); }
+  .num-row input[type=number] {
+    width: 62px; height: 26px; font: inherit; font-size: 12px;
+    background: var(--bg3); border: 1px solid var(--line); border-radius: 7px;
+    color: var(--text); padding: 2px 5px;
+  }
+  .num-row input[type=color] { width: 40px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
+  .num-row input[type=checkbox] { width: 16px; height: 16px; }
+  .num-row .ax { font-size: 11px; color: var(--muted); opacity: .8; }
+  .num-row select {
+    height: 26px; font: inherit; font-size: 12px;
+    background: var(--bg3); border: 1px solid var(--line); border-radius: 7px;
+    color: var(--text); padding: 1px 4px; min-width: 46px;
+  }
+  /* Н33-5: поворот — числовое поле и ползунок под ним, по ячейке на ось.
+     Единый вид во всех окнах (объекты, маркеры, детали, датчики). */
+  .num-row.rot-row { align-items: flex-start; }
+  .num-row.rot-row .lb { padding-top: 5px; }
+  .rot-cell { display: flex; flex-direction: column; gap: 3px; width: 56px; flex: none; }
+  .rot-cell input[type=number] { width: 100%; }
+  .rot-cell input[type=range] { width: 100%; min-width: 0; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  /* Н33-1: список ламп — компактные строки «открыть / удалить»; все параметры
+     лампы живут только в окне, которое открывается кликом по лампе */
+  .light-row { display: flex; align-items: center; gap: 6px; margin: 5px 0; }
+  .light-row .lr-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; text-align: left; }
+  .light-row .lr-open i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .light-row .lc-del { width: 28px; padding: 0; display: inline-grid; place-items: center; flex: none; }
+  .light-row .lc-del:hover { border-color: var(--danger); color: var(--danger); background: rgba(242, 85, 90, .1); }
+  .light-row .lc-del .bi { margin: 0; }
+  .bp-status { min-height: 16px; font-size: 12px; margin-top: 4px; color: var(--danger); }
+
+  /* ── Режим редактора: окно редактора вместо кода и serial ── */
+  #arena-panel .ap-sec, #builder-panel .ap-sec {
+    margin: 12px 0 4px; font-size: 11px; font-weight: 700; letter-spacing: .5px;
+    text-transform: uppercase; color: var(--muted);
+    border-bottom: 1px solid var(--line); padding-bottom: 4px;
+  }
+
+  /* ── Чипы выбора с 3D-пиктограммами ── */
+  #arena-panel .chip-grid, #builder-panel .chip-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0;
+  }
+  .chip {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding: 8px 4px 7px; height: 78px; min-height: 78px; border-radius: 9px;
+    font: inherit; font-size: 10px; line-height: 1.15; color: var(--muted);
+    background: var(--bg3); border: 1px solid var(--line); cursor: pointer;
+    text-align: center; transition: border-color .14s, background .14s, color .14s;
+    box-sizing: border-box;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--text); background: var(--bg4); }
+  .chip.sel { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+  .chip svg { width: 34px; height: 27px; }
+
+  /* ── Вкладки редакторов (сворачиваемые секции) ── */
+  .atab { border: 1px solid var(--line); border-radius: 11px; margin: 8px 0; overflow: hidden; background: var(--bg3); }
+  .atab > .atab-head {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    font: inherit; font-size: 12px; font-weight: 600; color: var(--text);
+    background: none; border: none; padding: 8px 11px; cursor: pointer; text-align: left;
+  }
+  .atab > .atab-head:hover { background: var(--accent-soft); }
+  .atab > .atab-head .atab-arrow { margin-left: auto; transition: transform .18s ease; font-size: 10px; color: var(--muted); }
+  .atab.collapsed > .atab-head .atab-arrow { transform: rotate(-90deg); }
+  .atab > .atab-body { padding: 2px 11px 9px; animation: atabIn .18s ease-out; }
+  .atab.collapsed > .atab-body { display: none; }
+  @keyframes atabIn { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: none } }
+  .add-cards { display: flex; gap: 6px; margin: 6px 0; }
+  .add-card {
+    flex: 1; height: auto; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 9px 4px; font-size: 11px; color: var(--muted);
+  }
+  .add-card:hover { color: var(--text); }
+  .add-card svg { width: 46px; height: 36px; }
+
+  #arena-panel .ap-lbl, #builder-panel .ap-lbl { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin: 6px 0; flex-wrap: wrap; }
+  #arena-panel .ap-lbl select, #builder-panel .ap-lbl select { flex: 1; min-width: 0; height: 28px; padding: 2px 6px; font-size: 12px; }
+  #arena-panel .ap-lbl input[type=range], #builder-panel .ap-lbl input[type=range] { flex: 1; min-width: 60px; }
+  #arena-panel .ap-lbl input[type=color], #builder-panel .ap-lbl input[type=color] { width: 30px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
+  #arena-panel .ap-row, #builder-panel .ap-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+  #arena-panel .ap-row button, #builder-panel .ap-row button { font-size: 12px; padding: 3px 9px; height: 28px; }
+  #arena-panel .ap-val, #builder-panel .ap-val { font-size: 12px; color: var(--text); min-width: 44px; text-align: right; }
+  #arena-panel .ap-sep, #builder-panel .ap-sep { height: 1px; background: var(--line); margin: 8px 0; }
+  #arena-panel .ap-hint, #builder-panel .ap-hint { font-size: 11px; color: var(--muted); margin-top: 6px; }
+  #builder-panel .ctl { margin: 8px 0; }
+  #builder-panel .ctl label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  #builder-panel .ctl input[type=range] { width: 100%; }
+  #builder-panel .ctl .val { font-size: 12px; color: var(--text); float: right; }
+
+  #banner {
+    position: absolute; top: 38%; left: 50%; transform: translate(-50%, -50%);
+    background: var(--panel); border: 1px solid var(--accent); border-radius: 16px;
+    padding: 20px 38px; text-align: center; display: none; backdrop-filter: blur(4px);
+    box-shadow: 0 8px 40px rgba(0, 0, 0, .5), 0 0 0 4px var(--accent-soft);
+  }
+  #banner.show { display: block; }
+  #banner h2 { margin: 0 0 6px; font-size: 22px; font-family: var(--mono); letter-spacing: 1px; text-transform: uppercase; }
+  #banner p { margin: 0; color: var(--muted); }
+
+  /* ── Серийник ── */
+  #serial-pane { border-top: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; height: 172px; flex-shrink: 0; }
+  #serial-head { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  #serial-head b { color: var(--text); letter-spacing: .3px; }
+  #serial-head button { font-size: 12px; padding: 3px 9px; height: 28px; }
+  #serial-log {
+    flex: 1; overflow-y: auto; margin: 0; padding: 7px 12px;
+    font: 12px/1.5 Consolas, "Courier New", monospace; white-space: pre-wrap; word-break: break-word;
+  }
+  #serial-log .sys { color: var(--muted); }
+  #serial-log .err { color: var(--danger); }
+
+  /* ── Оверлеи ── */
+  .overlay { position: fixed; inset: 0; background: rgba(5, 8, 12, .62); backdrop-filter: blur(3px); display: none; align-items: center; justify-content: center; z-index: 50; }
+  .overlay.open { display: flex; animation: overlayIn .18s ease-out; }
+  .overlay.closing { animation: overlayOut .16s ease-in forwards; }
+  .overlay.open .modal { animation: modalIn .22s cubic-bezier(.2, .8, .2, 1); }
+  .overlay.closing .modal { animation: modalOut .16s ease-in forwards; }
+  .modal {
+    background: var(--bg2); border: 1px solid var(--line2); border-radius: 16px;
+    width: min(860px, 92vw); max-height: 88vh; overflow: auto; padding: 20px 24px;
+    box-shadow: var(--shadow); position: relative;
+  }
+  .modal::before {
+    content: ""; position: absolute; top: 0; left: 24px; right: 24px; height: 3px;
+    border-radius: 0 0 3px 3px; background: var(--accent); opacity: .85;
+  }
+  .modal.narrow { width: min(760px, 92vw); }
+  .modal h3 { margin: 4px 0 14px; font-size: 18px; }
+  .modal h3 span.x {
+    float: right; cursor: pointer; color: var(--muted); font-weight: 400;
+    width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: 9px;
+  }
+  .modal h3 span.x:hover { color: var(--text); background: var(--bg4); }
+  .modal h3 span.x svg { width: 16px; height: 16px; display: block; }
+  .modal h3 .bi { color: var(--accent); }
+  .modal table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .modal td, .modal th { border: 1px solid var(--line); padding: 6px 10px; text-align: left; }
+  .modal th { background: var(--bg3); }
+  .modal code { background: var(--bg3); padding: 1px 6px; border-radius: 5px; font-family: Consolas, monospace; }
+  .modal ul { margin: 8px 0; padding-left: 20px; }
+  .modal p { margin: 10px 0 0; }
+  .modal .ctl { margin: 12px 0; }
+  .modal .ctl label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; letter-spacing: .3px; }
+  .modal .ctl select { width: 100%; max-width: 260px; height: 28px; }
+
+  /* ── Легенды/подсказки (справка) ── */
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--muted); margin: 6px 0 10px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .hint { color: var(--muted); font-size: 12px; }
+
+  /* ════════════════════════════════════════════════════════════════════
+     Аккаунт: оверлей входа / регистрации / профиля
+     ════════════════════════════════════════════════════════════════════ */
+  .account-modal { width: min(900px, 94vw); padding: 0; overflow: hidden; }
+  .account-modal::before { display: none; }
+  .ac-close {
+    position: absolute; top: 12px; right: 14px; z-index: 5; width: 28px; height: 28px;
+    padding: 0; border-radius: 4px; display: grid; place-items: center; font-size: 14px;
+    background: var(--bg3); border: 1px solid var(--line); color: var(--text);
+  }
+  .ac-close:hover { background: var(--bg4); border-color: var(--line2); }
+  .ac-close svg { width: 16px; height: 16px; display: block; }
+  .ac-grid { display: grid; grid-template-columns: 308px 1fr; min-height: 500px; }
+  .ac-brand {
+    position: relative; padding: 34px 28px; color: #eef7ea; overflow: hidden;
+    display: flex; flex-direction: column; gap: 16px;
+    background: #181818;
+  }
+  .ac-brand::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+    background: var(--accent); pointer-events: none;
+    box-shadow: 0 0 14px rgba(30, 215, 96, .6);
+  }
+  .ac-brand-logo {
+    width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center;
+    background: rgba(30, 215, 96, .06); border: 1px solid rgba(30, 215, 96, .35);
+    box-shadow: 0 0 24px rgba(30, 215, 96, .25); position: relative;
+  }
+  .ac-brand-logo img { width: 62px; height: 62px; display: block; }
+  .ac-brand h2 {
+    margin: 0; font-size: 23px; letter-spacing: 2px; position: relative;
+    font-family: var(--mono); text-transform: uppercase;
+  }
+  .ac-brand h2 b { color: #1ed760; text-shadow: 0 0 12px rgba(30, 215, 96, .5); }
+  .ac-brand-sub { margin: 0; font-size: 13px; line-height: 1.5; color: rgba(238, 247, 234, .85); position: relative; }
+  .ac-brand-points { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 11px; position: relative; }
+  .ac-brand-points li { display: flex; gap: 10px; font-size: 12.5px; line-height: 1.4; color: rgba(238, 247, 234, .92); }
+  .ac-brand-points li::before {
+    content: ""; width: 7px; height: 7px; border-radius: 50%; margin-top: 5px; flex: none;
+    background: #1ed760; box-shadow: 0 0 10px rgba(30, 215, 96, .8);
+  }
+  .ac-brand-foot { margin-top: auto; font-size: 11.5px; color: rgba(238, 247, 234, .65); position: relative; }
+
+  .ac-main { padding: 30px 32px; background: var(--bg2); overflow-y: auto; max-height: 88vh; }
+  .ac-tabs { display: flex; gap: 5px; background: var(--bg3); padding: 5px; border-radius: 12px; margin-bottom: 20px; border: 1px solid var(--line); }
+  .ac-tabs button {
+    flex: 1; height: 28px; border: none; background: none; border-radius: 8px;
+    font-weight: 600; font-size: 12px; color: var(--muted);
+    transition: background .16s, color .16s, box-shadow .16s;
+  }
+  .ac-tabs button:hover { background: var(--accent-soft); color: var(--text); }
+  .ac-tabs button.sel {
+    background: var(--accent-soft); color: var(--accent);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  .ac-form { display: flex; flex-direction: column; gap: 13px; animation: tabIn .18s ease-out; }
+  .ac-field { display: flex; flex-direction: column; gap: 6px; }
+  .ac-field > span { font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .3px; }
+  .ac-field input {
+    height: 42px; background: var(--bg3); border: 1px solid var(--line); border-radius: 11px;
+    color: var(--text); padding: 0 13px; font: inherit; transition: border-color .14s, box-shadow .14s;
+  }
+  .ac-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .ac-role-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 2px; }
+  .ac-role-pick button {
+    height: auto; display: flex; flex-direction: column; align-items: center; gap: 6px;
+    padding: 13px 6px; border-radius: 13px; background: var(--bg3); border: 1px solid var(--line);
+    color: var(--muted); text-align: center;
+  }
+  .ac-role-pick button svg { width: 23px; height: 23px; }
+  .ac-role-pick button b { font-size: 12px; color: var(--text); font-weight: 600; }
+  .ac-role-pick button small { font-size: 10px; line-height: 1.25; color: var(--muted); }
+  .ac-role-pick button:hover { border-color: var(--accent); background: var(--bg4); }
+  .ac-role-pick button.sel { border-color: var(--accent); background: var(--accent-soft); }
+  .ac-role-pick button.sel svg { color: var(--accent); }
+  .ac-submit { margin-top: 4px; } /* Н32-3: размер — общий стандарт кнопок (28px/12px) */
+  .ac-err {
+    display: none; font-size: 12.5px; color: var(--danger);
+    background: rgba(242, 85, 90, .1); border: 1px solid rgba(242, 85, 90, .32);
+    padding: 9px 13px; border-radius: 10px; line-height: 1.4;
+  }
+  .ac-err.show { display: block; }
+  .ac-err.ok { color: var(--ok); background: rgba(74, 222, 128, .1); border-color: rgba(74, 222, 128, .32); }
+  .ac-guest-row { text-align: center; margin-top: 18px; }
+  .ac-link { background: none; border: none; color: var(--muted); text-decoration: underline; height: auto; font-size: 12.5px; padding: 4px; }
+  .ac-link:hover { color: var(--accent); background: none; }
+  .ac-hint-text { font-size: 11.5px; color: var(--muted); line-height: 1.4; margin: 0; }
+
+  /* Профиль */
+  .ac-profile-head { display: flex; align-items: center; gap: 15px; margin-bottom: 20px; }
+  .ac-avatar.lg { width: 76px; height: 76px; font-size: 27px; }
+  .ac-avatar.lg svg { width: 34px; height: 34px; }
+  .ac-avatar.sm { width: 34px; height: 34px; font-size: 12px; }
+  .ac-avatar[data-role=student] { background: var(--info); color: #04222b; }
+  .ac-avatar[data-role=teacher] { background: var(--accent3); color: #2b1d04; }
+  .ac-p-name { font-size: 19px; font-weight: 700; line-height: 1.2; }
+  .ac-p-login { font-size: 12px; color: var(--muted); }
+  .ac-badge {
+    margin-left: auto; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px;
+    padding: 6px 12px; border-radius: 20px; background: var(--accent-soft); color: var(--accent); white-space: nowrap;
+  }
+  .ac-badge[data-role=student] { background: rgba(77, 212, 172, .15); color: var(--info); }
+  .ac-badge[data-role=teacher] { background: rgba(232, 195, 74, .17); color: var(--accent3); }
+  .ac-card { background: var(--bg3); border: 1px solid var(--line); border-radius: 13px; padding: 15px 17px; margin-bottom: 15px; }
+  .ac-card-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin-bottom: 11px; }
+  .ac-class-name { font-size: 15px; font-weight: 600; margin-bottom: 9px; }
+  .ac-code-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .ac-code {
+    font-family: Consolas, monospace; font-size: 17px; letter-spacing: 3px; color: var(--accent);
+    background: var(--bg2); padding: 5px 12px; border-radius: 9px; border: 1px dashed var(--line2);
+  }
+  .ac-mini { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; }
+  .ac-mini svg { width: 15px; height: 15px; }
+  .ac-roster-head { font-size: 12px; font-weight: 600; color: var(--muted); margin: 14px 0 7px; }
+  .ac-roster { display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow-y: auto; }
+  .ac-roster-row { display: flex; align-items: center; gap: 11px; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 7px 11px; }
+  .ac-roster-meta { display: flex; flex-direction: column; line-height: 1.25; }
+  .ac-roster-meta b { font-size: 13px; }
+  .ac-roster-meta span { font-size: 11px; }
+  .ac-crown { margin-left: auto; color: var(--warn); display: grid; place-items: center; }
+  .ac-crown svg { width: 17px; height: 17px; }
+  .ac-stats { display: flex; flex-wrap: wrap; gap: 12px 26px; margin-bottom: 13px; }
+  .ac-stat { display: flex; flex-direction: column; gap: 3px; }
+  .ac-stat span { font-size: 11px; }
+  .ac-stat b { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .ac-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .ac-profile-actions { margin-top: 2px; }
+  .ac-muted { color: var(--muted); font-size: 12.5px; margin: 4px 0; }
+  .ac-hint { font-size: 11.5px; }
+  #ac-profile-msg { margin-top: 12px; }
+
+  /* ════════════════════════════════════════════════════════════════════
+     SPOTIFY-REDESIGN: настоящие чёрные поверхности (#000/#121212/#181818),
+     яркий зелёный #1ed760, узорные фоны (точки + диагональ + свечения)
+     и пружинные анимации всплывания/ухода для всех слоёв интерфейса.
+     ════════════════════════════════════════════════════════════════════ */
+
+  /* ── Кнопки: пилюли как Play в Spotify, иконочные — кругами ── */
+  button, select { border-radius: 999px; padding: 3px 14px; }
+  button.ibtn { border-radius: 50%; padding: 0; }
+  .add-card, .plate, .chip, .ac-role-pick button { border-radius: 14px; }
+  .atab > .atab-head { border-radius: 14px 14px 0 0; padding: 8px 14px; }
+  .dd-opt { border-radius: 10px; }
+  .pop-x, #tele-cfg, .ac-close, .modal h3 span.x { border-radius: 50%; }
+  .num-row input[type=number], .num-row select { border-radius: 10px; }
+  button, select {
+    transition: border-color .18s ease, background .18s ease, color .18s ease,
+      box-shadow .22s ease, transform .22s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  button:hover { transform: translateY(-1px); }
+  button:active { transform: translateY(0) scale(.95); }
+  button.ibtn:hover { transform: scale(1.1); }
+  button.ibtn svg { transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+  button.ibtn:hover svg { transform: scale(1.14); }
+  .atab > .atab-head:hover, .atab > .atab-head:active, #tele-cfg:hover, #tele-cfg:active, .pop-x:hover, .pop-x:active { transform: none; }
+  button.primary {
+    background: var(--accent); color: var(--on-accent); font-weight: 800;
+    text-transform: uppercase; letter-spacing: .5px;
+    box-shadow: 0 6px 22px rgba(30, 215, 96, .38), inset 0 1px 0 rgba(255, 255, 255, .35);
+  }
+  [data-theme="light"] button.primary { box-shadow: 0 6px 18px rgba(29, 185, 84, .32), inset 0 1px 0 rgba(255, 255, 255, .35); }
+  button.primary:hover {
+    background: var(--accent-hover); filter: none;
+    transform: translateY(-1px) scale(1.04);
+    box-shadow: 0 10px 28px rgba(30, 215, 96, .48), inset 0 1px 0 rgba(255, 255, 255, .4);
+  }
+  button.primary:active { transform: translateY(0) scale(.97); }
+  button.active { box-shadow: 0 0 0 1px var(--accent-soft2), 0 4px 16px rgba(30, 215, 96, .35); }
+  input[type=checkbox]:checked::after { animation: checkPop .2s cubic-bezier(.34, 1.56, .64, 1); }
+  input[type=range] { accent-color: var(--accent); }
+
+  /* ── Верхняя панель: чёрная, с точками, свечением и бегущей линией ── */
+  #topbar {
+    background:
+      radial-gradient(640px 220px at 16% -60%, var(--glow-a), transparent 62%),
+      radial-gradient(520px 200px at 90% -40%, var(--glow-b), transparent 62%),
+      radial-gradient(var(--dot) 1px, transparent 1.4px),
+      linear-gradient(180deg, var(--bg-top), var(--bg2));
+    background-size: auto, auto, 22px 22px, auto;
+    border-bottom: 1px solid var(--line);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .4);
+    animation: topbarIn .5s cubic-bezier(.22, 1, .36, 1) both;
+  }
+  [data-theme="light"] #topbar { box-shadow: 0 10px 26px rgba(18, 18, 18, .09); }
+  #topbar::after {
+    background: linear-gradient(90deg, transparent, rgba(30, 215, 96, .75) 18%, rgba(45, 212, 191, .5) 55%, rgba(30, 215, 96, .75) 82%, transparent);
+    background-size: 220% 100%; opacity: .95;
+    animation: sheen 6s ease-in-out infinite alternate;
+  }
+  #topbar .logo-img { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); animation: logoGlow 3s ease-in-out infinite alternate; }
+  [data-theme="light"] #topbar .logo-img { animation: none; }
+  #topbar .logo:hover .logo-img { transform: rotate(-6deg) scale(1.14); }
+  #topbar .logo b { text-shadow: 0 0 16px rgba(30, 215, 96, .4); }
+  .sep { background: linear-gradient(180deg, transparent, var(--line2), transparent); }
+  #compile-status { border-radius: 999px; transition: background .25s, border-color .25s, color .25s; }
+  #compile-status.ok, #compile-status.err { animation: statusIn .32s cubic-bezier(.34, 1.56, .64, 1); }
+  .account-chip { border-radius: 999px; transition: border-color .18s, background .18s, box-shadow .22s, transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+  .account-chip:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(0, 0, 0, .35), 0 0 0 1px var(--accent-soft2), 0 0 18px rgba(30, 215, 96, .18); }
+  .ac-avatar { transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
+  .account-chip:hover .ac-avatar { transform: scale(1.07); }
+
+  /* ── Редактор, серийник, вьюпорт: точечный узор + зелёные свечения ── */
+  #editor-pane {
+    background:
+      radial-gradient(540px 300px at 0% 0%, var(--glow-a), transparent 55%),
+      radial-gradient(var(--dot) 1px, transparent 1.4px),
+      var(--bg);
+    background-size: auto, 24px 24px, auto;
+  }
+  #editor-head, #editor-status, #serial-head {
+    background:
+      radial-gradient(440px 130px at 10% 0%, var(--glow-a), transparent 62%),
+      radial-gradient(var(--dot) 1px, transparent 1.4px),
+      var(--bg2);
+    background-size: auto, 24px 24px, auto;
+  }
+  #serial-pane {
+    background:
+      radial-gradient(520px 190px at 92% 0%, var(--glow-b), transparent 60%),
+      radial-gradient(var(--dot) 1px, transparent 1.4px),
+      var(--bg2);
+    background-size: auto, 24px 24px, auto;
+  }
+  .CodeMirror, .CodeMirror-gutters { background: transparent; }
+  .CodeMirror .cm-active-line { background: rgba(30, 215, 96, .09); }
+  [data-theme="light"] .CodeMirror .cm-active-line { background: rgba(29, 185, 84, .1); }
+  #viewport-pane {
+    background:
+      radial-gradient(820px 520px at 82% -12%, var(--glow-a), transparent 60%),
+      radial-gradient(var(--dot) 1px, transparent 1.4px),
+      var(--viewport-bg);
+    background-size: auto, 26px 26px, auto;
+  }
+  #viewport-pane canvas { animation: canvasIn .7s ease-out both; }
+  #judge h4::before, #telemetry h4::before, #editor-head h4::before { border-radius: 99px; box-shadow: 0 0 10px rgba(30, 215, 96, .65); }
+
+  /* ── Панели и поповеры: стекло, диагональный узор, мягкое свечение ── */
+  /* ── Единый стиль всех окон/панелей/поповеров ── */
+  .pop, .eedit, #arena-panel, #builder-panel, #judge, #telemetry,
+  #libs-pop, #tele-chpop, .dd-menu, .cc-pop, .modal {
+    background:
+      radial-gradient(var(--dot) 1px, transparent 1.5px),
+      repeating-linear-gradient(135deg, var(--hatch) 0 8px, transparent 8px 16px),
+      var(--panel);
+    background-size: 22px 22px, auto, auto;
+    border: 1px solid var(--line2);
+    border-radius: 14px;
+    box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .04);
+    width: 320px; max-width: 92vw; /* единая ширина */
+  }
+  [data-theme="light"] :is(.pop, .eedit, #arena-panel:not(.win), #builder-panel:not(.win), #judge, #telemetry, #libs-pop, #tele-chpop, .dd-menu, .cc-pop, .modal) {
+    box-shadow: var(--shadow), inset 0 1px 0 rgba(18, 18, 18, .04);
+  }
+  .pop, .eedit, .dd-menu, .cc-pop, #libs-pop, #tele-chpop {
+    backdrop-filter: blur(10px) saturate(130%);
+    -webkit-backdrop-filter: blur(10px) saturate(130%);
+  }
+  .modal {
+    border-radius: 16px;
+    width: 480px; max-width: 92vw; /* модалки чуть шире */
+  }
+  .modal::before { background: linear-gradient(90deg, var(--accent), var(--accent2)); opacity: 1; }
+  .overlay { background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+  [data-theme="light"] .overlay { background: rgba(18, 18, 18, .28); }
+  .ac-main {
+    background:
+      radial-gradient(var(--dot) 1px, transparent 1.5px),
+      var(--bg2);
+    background-size: 22px 22px, auto;
+  }
+
+  /* ── Скругления и hover-микроанимации карточек ── */
+  .atab { border-radius: 14px; }
+  .ac-tabs { border-radius: 999px; }
+  .ac-tabs button { border-radius: 999px; }
+  .ac-role-pick button { border-radius: 16px; }
+  .ac-card { border-radius: 16px; }
+  .ac-roster-row { border-radius: 12px; }
+  .plate, .chip { border-radius: 14px; }
+  .plate { transition: border-color .18s, background .18s, color .18s, transform .24s cubic-bezier(.34, 1.56, .64, 1), box-shadow .24s ease; }
+  .plate:hover { transform: translateY(-3px) scale(1.02); box-shadow: 0 12px 26px rgba(0, 0, 0, .35), 0 0 0 1px var(--accent-soft2), 0 0 18px rgba(30, 215, 96, .18); }
+  .plate:active { transform: translateY(0) scale(.96); }
+  .plate.sel, .plate.active { box-shadow: inset 0 0 0 1px var(--accent-soft2), 0 0 16px rgba(30, 215, 96, .16); }
+  .chip { transition: border-color .18s, background .18s, color .18s, transform .24s cubic-bezier(.34, 1.56, .64, 1), box-shadow .24s ease; }
+  .chip:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(0, 0, 0, .32), 0 0 16px rgba(30, 215, 96, .15); }
+  .chip:active { transform: translateY(0) scale(.97); }
+  .chip.sel { box-shadow: inset 0 0 0 1px var(--accent-soft2), 0 0 16px rgba(30, 215, 96, .16); }
+  .dd-opt { transition: background .14s, color .14s, transform .18s cubic-bezier(.34, 1.56, .64, 1); }
+  .dd-opt:hover { transform: translateX(3px); }
+  .cc-item { transition: background .12s, transform .16s ease; }
+  .cc-item.sel { transform: translateX(2px); }
+  .ac-role-pick button { transition: border-color .18s, background .18s, transform .24s cubic-bezier(.34, 1.56, .64, 1), box-shadow .24s; }
+  .ac-role-pick button:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(0, 0, 0, .3), 0 0 16px rgba(30, 215, 96, .14); }
+  .dd-arrow { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1), color .18s; }
+  .atab > .atab-head .atab-arrow { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); }
+
+  /* ── Бренд-сторона аккаунта: кольца, диагонали и бегущий эквалайзер ── */
+  .ac-brand {
+    background:
+      radial-gradient(540px 370px at 86% -10%, rgba(30, 215, 96, .3), transparent 60%),
+      radial-gradient(430px 330px at -25% 112%, rgba(45, 212, 191, .18), transparent 60%),
+      repeating-radial-gradient(circle at 90% 5%, transparent 0 44px, rgba(255, 255, 255, .05) 44px 45px),
+      repeating-linear-gradient(45deg, rgba(255, 255, 255, .028) 0 2px, transparent 2px 14px),
+      linear-gradient(165deg, #141414, #000000);
+  }
+  .ac-brand::before { background: linear-gradient(90deg, var(--accent), var(--accent2)); box-shadow: 0 0 18px rgba(30, 215, 96, .65); height: 3px; }
+  .ac-brand::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 64px;
+    pointer-events: none; opacity: .5;
+    background: repeating-linear-gradient(90deg, rgba(30, 215, 96, .55) 0 6px, transparent 6px 15px);
+    -webkit-mask-image: linear-gradient(180deg, transparent, #000 72%);
+    mask-image: linear-gradient(180deg, transparent, #000 72%);
+    animation: eqDrift 1.4s linear infinite;
+  }
+  .ac-brand > * { position: relative; z-index: 1; }
+  .ac-brand-logo {
+    background: radial-gradient(circle, rgba(30, 215, 96, .24), rgba(30, 215, 96, .05));
+    border: 1px solid rgba(30, 215, 96, .5);
+    animation: logoPulse 2.8s ease-in-out infinite alternate;
+  }
+  .ac-brand h2 b { color: #1ed760; text-shadow: 0 0 16px rgba(30, 215, 96, .55); }
+  .ac-brand-points li::before { background: #1ed760; box-shadow: 0 0 12px rgba(30, 215, 96, .9); }
+  .ac-field input:focus { box-shadow: 0 0 0 3px var(--accent-soft), 0 0 18px rgba(30, 215, 96, .16); }
+
+  /* ── Баннер финиша и призрак перетаскивания ── */
+  #banner {
+    background:
+      radial-gradient(440px 190px at 50% -24%, var(--glow-a), transparent 64%),
+      repeating-linear-gradient(135deg, var(--hatch) 0 10px, transparent 10px 20px),
+      var(--panel);
+    border: 1px solid var(--accent); border-radius: 18px;
+    box-shadow: 0 22px 60px rgba(0, 0, 0, .55), 0 0 0 4px var(--accent-soft), 0 0 36px rgba(30, 215, 96, .35);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  #banner h2 { color: var(--accent); text-shadow: 0 0 18px rgba(30, 215, 96, .45); }
+  .drag-ghost {
+    border-radius: 12px; font-weight: 600;
+    background: radial-gradient(220px 90px at 50% -20%, var(--glow-a), transparent 65%), var(--panel);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, .45), 0 0 20px rgba(30, 215, 96, .28);
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     УНИФИЦИРОВАННАЯ СИСТЕМА ОКОН (Unified Window System) — улучшенная
+     Все всплывающие окна используют эти базовые стили
+     ═══════════════════════════════════════════════════════════════ */
+
+  .win {
+    position: fixed;
+    z-index: 40;
+    background:
+      radial-gradient(var(--dot) 1px, transparent 1.5px),
+      repeating-linear-gradient(135deg, var(--hatch) 0 8px, transparent 8px 16px),
+      var(--panel);
+    background-size: 22px 22px, auto, auto;
+    border: 1px solid var(--line2);
+    border-radius: 14px;
+    box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .04);
+    backdrop-filter: blur(10px) saturate(130%);
+    -webkit-backdrop-filter: blur(10px) saturate(130%);
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+    contain: layout style paint;
+    /* Default transition for smooth state changes */
+    transition: box-shadow 0.2s ease, border-color 0.2s ease;
+  }
+  .win.open { display: flex; }
+  .win.closing { animation: winOut .22s ease-in forwards; }
+
+  .win-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px; border-bottom: 1px solid var(--line2);
+    background: rgba(0, 0, 0, .12); border-radius: 14px 14px 0 0;
+    cursor: move; user-select: none;
+    flex-shrink: 0;
+    transition: background-color 0.15s ease;
+  }
+  .win-header:hover {
+    background: rgba(0, 0, 0, .2);
+  }
+  .win-header.dragging {
+    cursor: grabbing;
+    background: rgba(30, 215, 96, .15);
+  }
+  .win-header h4 {
+    margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .7px;
+    color: var(--muted); font-weight: 700; font-family: var(--mono);
+    display: flex; align-items: center; gap: 7px;
+  }
+  .win-header h4::before { content: ""; width: 4px; height: 13px; border-radius: 2px; background: var(--accent); flex: none; }
+
+  .win-controls { display: flex; gap: 6px; }
+  .win-controls .ibtn { opacity: .6; transition: opacity .18s, transform .22s cubic-bezier(.34, 1.56, .64, 1), background-color .15s ease; }
+  .win-controls .ibtn:hover { opacity: 1; transform: scale(1.12); background: var(--accent-soft); color: var(--accent); }
+  .win-controls .ibtn:active { transform: scale(0.95); }
+  .win-controls .ibtn.pinned { opacity: 1; background: var(--accent-soft); color: var(--accent); }
+
+  .win-body { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+
+  .win-toolbar {
+    display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex-wrap: wrap;
+    border-bottom: 1px solid var(--line); background: var(--bg);
+    flex-shrink: 0;
+  }
+
+  .toolbar-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .toolbar-buttons {
+    display: grid;
+    grid-template-columns: repeat(4, 36px);
+    gap: 6px;
+  }
+  .toolbar-buttons .ibtn { width: 36px; height: 36px; }
+
+  .toolbar-spacer { flex: 1; }
+  .toolbar-input {
+    flex: 1; min-width: 120px; padding: 4px 8px;
+    font: 12px Consolas, monospace;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 6px; color: var(--text);
+  }
+
+  .win-content { flex: 1; overflow: auto; min-height: 0; padding: 12px; }
+
+  /* Resize handles — all corners and edges */
+  .win-resize {
+    position: absolute; right: 0; bottom: 0; width: 18px; height: 18px;
+    cursor: se-resize; opacity: .4; transition: opacity .15s, background-color .15s ease;
+    background: linear-gradient(135deg, transparent 50%, var(--line2) 50%, var(--line2) 60%, transparent 60%);
+    border-radius: 0 0 14px 0; pointer-events: auto;
+  }
+  .win-resize:hover { opacity: 1; background: linear-gradient(135deg, transparent 50%, var(--accent) 50%, var(--accent) 60%, transparent 60%); }
+  .win.minimized .win-resize { display: none; }
+
+  /* Additional resize handles for all edges */
+  .win-resize-n, .win-resize-s, .win-resize-e, .win-resize-w,
+  .win-resize-ne, .win-resize-nw, .win-resize-se, .win-resize-sw {
+    position: absolute; pointer-events: auto; z-index: 10;
+    background: transparent;
+  }
+  .win-resize-n { top: 0; left: 6px; right: 6px; height: 6px; cursor: n-resize; }
+  .win-resize-s { bottom: 0; left: 6px; right: 6px; height: 6px; cursor: s-resize; }
+  .win-resize-e { right: 0; top: 6px; bottom: 6px; width: 6px; cursor: e-resize; }
+  .win-resize-w { left: 0; top: 6px; bottom: 6px; width: 6px; cursor: w-resize; }
+  .win-resize-ne { top: 0; right: 0; width: 12px; height: 12px; cursor: ne-resize; }
+  .win-resize-nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nw-resize; }
+  .win-resize-se { bottom: 0; right: 0; width: 12px; height: 12px; cursor: se-resize; }
+  .win-resize-sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: sw-resize; }
+
+  /* Visual feedback during resize */
+  .win.resizing {
+    box-shadow: 0 0 0 2px var(--accent), var(--shadow);
+    border-color: var(--accent);
+  }
+
+  /* Minimized state */
+  .win.minimized .win-body { display: none; }
+  .win.minimized { height: auto !important; min-height: 0 !important; }
+
+  /* ── Window Animations ── */
+  /* Animations are applied via JS to avoid conflicts with positioning */
+  .win.closing {
+    animation: winOut .22s ease-in forwards;
+  }
+  .win.minimizing {
+    animation: winMinimize .18s ease-in forwards;
+  }
+  .win.maximizing {
+    animation: winMaximize .18s cubic-bezier(.22, 1, .36, 1) forwards;
+  }
+
+  @keyframes winIn {
+    0% { opacity: 0; transform: scale(.95) translateY(8px); }
+    60% { opacity: 1; transform: scale(1.01) translateY(-2px); }
+    100% { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  @keyframes winOut {
+    0% { opacity: 1; transform: scale(1); }
+    100% { opacity: 0; transform: scale(.95) translateY(8px); }
+  }
+  @keyframes winMinimize {
+    0% { opacity: 1; transform: scale(1); }
+    100% { opacity: .6; transform: scale(.97); }
+  }
+  @keyframes winMaximize {
+    0% { opacity: .6; transform: scale(.97); }
+    100% { opacity: 1; transform: scale(1); }
+  }
+
+  /* ── Window-specific sizes (JS handles positioning via left/top) ── */
+  .win-editor {
+    width: 420px; max-width: 92vw;
+    height: 560px; min-height: 400px; max-height: 85vh;
+  }
+  .win-terminal {
+    width: 420px; max-width: 92vw;
+    height: 320px; min-height: 220px; max-height: 60vh;
+  }
+  .win-settings {
+    width: 480px; max-width: 92vw;
+    height: 520px; min-height: 400px; max-height: 85vh;
+  }
+  .win-help {
+    width: 520px; max-width: 92vw;
+    height: 580px; min-height: 400px; max-height: 85vh;
+  }
+  .win-builder {
+    width: 282px; max-width: 92vw;
+    height: 560px; min-height: 400px; max-height: 85vh;
+  }
+  .win-arena {
+    width: 282px; max-width: 92vw;
+    height: 560px; min-height: 400px; max-height: 85vh;
+  }
+  .win-judge {
+    width: 244px; max-width: 92vw;
+    height: 320px; min-height: 200px; max-height: 60vh;
+  }
+  .win-telemetry {
+    width: 244px; max-width: 92vw;
+    height: 320px; min-height: 200px; max-height: 60vh;
+  }
+
+  /* Focus ring for accessibility */
+  .win:focus-within {
+    box-shadow: 0 0 0 2px var(--accent), var(--shadow);
+  }
+
+  /* ── Button improvements ── */
+  .ibtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.15s cubic-bezier(.34, 1.56, .64, 1),
+                background-color 0.15s ease,
+                box-shadow 0.15s ease,
+                opacity 0.15s ease;
+  }
+  .ibtn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .ibtn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+  .ibtn:disabled:hover {
+    transform: none;
+    background: var(--bg3);
+  }
+
+  /* ── CodeMirror внутри окна редактора ── */
+  .win-editor .CodeMirror { height: 100%; font-family: Consolas, "Courier New", monospace; font-size: 13px; background: transparent; color: var(--text); }
+  .win-editor .CodeMirror-gutters { background: transparent; border-right: 1px solid var(--line); }
+  .win-editor .CodeMirror-linenumber { color: var(--muted); opacity: .7; }
+  .win-editor .cm-active-line { background: rgba(30, 215, 96, .09); }
+  .win-editor .CodeMirror-cursor { border-left: 2px solid var(--accent); }
+  .win-editor .CodeMirror-selected { background: rgba(0, 129, 132, .45) !important; }
+  .win-editor .CodeMirror-matchingbracket { color: var(--accent) !important; border-bottom: 1px solid var(--accent); }
+
+  /* ── Терминал ── */
+  .win-terminal #serial-log {
+    flex: 1; overflow-y: auto; margin: 0; padding: 7px 12px;
+    font: 12px/1.5 Consolas, "Courier New", monospace; white-space: pre-wrap; word-break: break-word;
+  }
+  .win-terminal #serial-log .sys { color: var(--muted); }
+  .win-terminal #serial-log .err { color: var(--danger); }
+
+  /* ── Настройки: секции ── */
+  .settings-section { margin-bottom: 20px; }
+  .settings-section-title {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .8px;
+    color: var(--muted); font-weight: 700; font-family: var(--mono);
+    margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 7px;
+  }
+  .settings-section-title::before { content: ""; width: 4px; height: 12px; border-radius: 2px; background: var(--accent); flex: none; }
+  .settings-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; flex-wrap: wrap; }
+  .settings-row > label { font-size: 12px; color: var(--text); min-width: 140px; }
+  .settings-row > select, .settings-row > input[type=range] { flex: 1; min-width: 120px; }
+  .settings-row > input[type=color] { width: 32px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
+
+  /* ── Помощь: вкладки ── */
+  .help-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; padding-bottom: 4px; }
+  .help-tab { padding: 6px 12px; font-size: 12px; color: var(--muted); background: none; border: none; border-radius: 6px 6px 0 0; cursor: pointer; transition: color .15s, background .15s; }
+  .help-tab:hover { color: var(--text); background: var(--bg); }
+  .help-tab.active { color: var(--accent); background: var(--bg); border-bottom: 2px solid var(--accent); margin-bottom: -1px; }
+  .help-panel { display: none; animation: fadeUp .24s ease-out; }
+  .help-panel.active { display: block; }
+  .help-panel h4 { font-size: 13px; margin: 16px 0 8px; color: var(--accent); }
+  .help-panel p { font-size: 12px; line-height: 1.6; color: var(--text); margin: 6px 0; }
+  .help-panel kbd { font-family: var(--mono); font-size: 11px; padding: 2px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--accent); }
+  .help-panel ul { margin: 6px 0 6px 18px; font-size: 12px; line-height: 1.7; }
+  .help-panel li { margin: 4px 0; }
+
+  /* ═══════════════════════════════════════════════════════════════
+     ОБНОВЛЁННЫЕ СТИЛИ ДЛЯ ПАНЕЛЕЙ (arena-panel, builder-panel) — теперь тоже .win
+     ═══════════════════════════════════════════════════════════════ */
+  .pop, .eedit, #libs-pop, #tele-chpop { animation: popIn .34s cubic-bezier(.22, 1, .36, 1); }
+  .pop.closing, .eedit.closing, #libs-pop.closing, #tele-chpop.closing { animation: popOut .24s ease-in forwards; }
+  #judge, #telemetry, #arena-panel, #builder-panel { animation: panelIn .4s cubic-bezier(.22, 1, .36, 1) backwards; }
+  #judge { animation-delay: .07s; }
+  #telemetry { animation-delay: .16s; }
+  #judge.closing, #telemetry.closing, #arena-panel.closing, #builder-panel.closing { animation: panelOut .26s ease-in forwards; }
+  .overlay.open { animation: overlayIn .3s ease-out; }
+  .overlay.closing { animation: overlayOut .26s ease-in forwards; }
+  .overlay.open .modal { animation: modalIn .44s cubic-bezier(.22, 1.15, .36, 1); }
+  .overlay.closing .modal { animation: modalOut .26s ease-in forwards; }
+  .atab > .atab-body { animation: atabIn .3s cubic-bezier(.22, 1, .36, 1); }
+  .ac-form { animation: tabIn .34s cubic-bezier(.22, 1, .36, 1); }
+  #editor-pane { animation: codeIn .48s cubic-bezier(.22, 1, .36, 1); }
+  #banner.show { animation: bannerIn .52s cubic-bezier(.22, 1.3, .36, 1) both; }
+  #banner.closing { animation: bannerOut .26s ease-in forwards; }
+  .cc-pop { animation: ccIn .24s cubic-bezier(.22, 1, .36, 1); }
+  .cc-pop.closing { animation: ccOut .15s ease-in forwards; }
+  .drag-ghost { animation: ghostIn .24s cubic-bezier(.34, 1.56, .64, 1); }
+  .drag-ghost.closing { animation: ghostOut .16s ease-in forwards; }
+  .pop > *, .eedit > * { animation: fadeUp .38s cubic-bezier(.22, 1, .36, 1) backwards; }
+  .pop > *:nth-child(2), .eedit > *:nth-child(2) { animation-delay: .04s; }
+  .pop > *:nth-child(3), .eedit > *:nth-child(3) { animation-delay: .08s; }
+  .pop > *:nth-child(4), .eedit > *:nth-child(4) { animation-delay: .12s; }
+  .pop > *:nth-child(5), .eedit > *:nth-child(5) { animation-delay: .16s; }
+  .pop > *:nth-child(6), .eedit > *:nth-child(6) { animation-delay: .2s; }
+  .pop > *:nth-child(n+7), .eedit > *:nth-child(n+7) { animation-delay: .22s; }
+  .modal .ctl, .ac-profile-head, .ac-card { animation: fadeUp .4s cubic-bezier(.22, 1, .36, 1) backwards; }
+  .help-panel > * { animation: fadeUp .3s ease-out backwards; }
+  .help-panel > *:nth-child(n+2) { animation-delay: .04s; }
+  .modal .ctl, .ac-profile-head, .ac-card { animation: fadeUp .4s cubic-bezier(.22, 1, .36, 1) backwards; }
+  #judge-events div { animation: eventIn .32s cubic-bezier(.22, 1, .36, 1) both; }
+  #serial-log span { animation: lineIn .22s ease-out; }
+  .ac-err.show { display: block; animation: errIn .3s cubic-bezier(.34, 1.56, .64, 1); }
+
+  /* Тонкие скроллбары с зелёным акцентом при наведении */
+  * { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb {
+    background: var(--line2); border-radius: 10px;
+    border: 2px solid transparent; background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: var(--accent); background-clip: content-box; box-shadow: 0 0 10px rgba(30, 215, 96, .4); }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::selection { background: rgba(30, 215, 96, .38); color: var(--text); }
+  [data-theme="light"] ::selection { background: rgba(29, 185, 84, .3); }
+
+  /* Н34-1: мобильная раскладка */
+  @media (max-width:720px) {
+    html, body { width:100%; max-width:100%; overflow:hidden; }
+    body { height:100dvh; }
+    #main { height:100%; min-height:0; }
+    #topbar{height:52px;min-height:52px;padding:6px 8px;gap:4px;flex-wrap:nowrap;overflow-x:auto}
+    #topbar .logo{font-size:12px}#topbar .logo .logo-img{width:26px;height:26px}
+    #topbar .sep,#topbar .flex-spacer,#compile-status{display:none}
+    button.ibtn{width:36px;height:36px}.account-chip{width:42px;height:42px;padding:2px}.account-chip .ac-meta{display:none}.account-chip .ac-avatar{width:34px;height:34px;font-size:12px}
+    #viewport-pane{height:100%}
+    body.anim-layout #main{transition:none}
+    .win-judge,.win-telemetry{width:176px}
+  }
+  @media (pointer:coarse) {
+    button,select,input[type=range] { touch-action:manipulation; }
+    button.ibtn,.pop-x,#tele-cfg { min-width:36px;min-height:36px; }
+  }
+
+  /* Компактные мобильные слои */
+  @media (max-width:720px) {
+    #topbar .logo{position:sticky;left:0;z-index:4;background:var(--bg2);padding-right:6px}
+    .win-judge{width:150px;padding:8px 10px}
+    .win-telemetry{width:150px;padding:8px 10px}
+    .win-telemetry canvas{display:none}.win-telemetry .legend{max-height:62px;overflow:hidden}
+    .win-arena,.win-builder,.pop,.eedit{left:6px;right:6px;top:auto;bottom:6px;width:auto;max-width:none;max-height:62%;border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.48);animation:sheetIn .3s cubic-bezier(.22, 1, .36, 1)}
+    .win-arena.closing,.win-builder.closing,.pop.closing,.eedit.closing{animation:sheetOut .26s ease-in forwards}
+    .win-editor { top: 60px; right: 6px; width: calc(100% - 12px); max-width: none; height: 70vh; max-height: 70vh; border-radius: 14px; }
+    .win-editor-header { border-radius: 14px 14px 0 0; }
+    .win-editor-resize { border-radius: 0 0 14px 0; }
+  }
+  @keyframes sheetIn{0%{opacity:0;transform:translateY(26px) scale(.97)}60%{opacity:1;transform:translateY(-2px) scale(1.005)}100%{opacity:1;transform:none}}
+  @keyframes sheetOut{to{opacity:0;transform:translateY(16px) scale(.96)}}
+
+  /* ════════════════════════════════════════════════════════════════════
+   УНИФИЦИРОВАННЫЕ АНИМАЦИИ — все слои используют одинаковые тайминги
+   длительность 280ms (pop/modal/panel), 200ms (dropdown/cc/ghost),
+   easing: cubic-bezier(.22, 1, .36, 1) — «пружина» как в Material/Motion
+   ════════════════════════════════════════════════════════════════════ */
+  @keyframes popIn {
+    0% { opacity: 0; transform: translateY(14px) scale(.95); }
+    55% { opacity: 1; transform: translateY(-2px) scale(1.01); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes popOut {
+    to { opacity: 0; transform: translateY(10px) scale(.96); }
+  }
+  @keyframes panelIn {
+    0% { opacity: 0; transform: translateY(18px) scale(.95); }
+    55% { opacity: 1; transform: translateY(-1px) scale(1.005); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes panelOut {
+    to { opacity: 0; transform: translateY(12px) scale(.96); }
+  }
+  @keyframes ddIn {
+    0% { opacity: 0; transform: translateY(-12px) scale(.95); }
+    55% { opacity: 1; transform: translateY(1px) scale(1.01); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes ddOut {
+    to { opacity: 0; transform: translateY(-8px) scale(.96); }
+  }
+  @keyframes codeIn {
+    0% { opacity: 0; transform: translateX(-18px) scale(.96); }
+    55% { opacity: 1; transform: translateX(2px) scale(1.01); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes codeOut {
+    to { opacity: 0; transform: translateX(-10px) scale(.97); }
+  }
+  @keyframes overlayIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes overlayOut { to { opacity: 0; } }
+  @keyframes modalIn {
+    0% { opacity: 0; transform: translateY(24px) scale(.94); }
+    55% { opacity: 1; transform: translateY(-2px) scale(1.01); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes modalOut {
+    to { opacity: 0; transform: translateY(14px) scale(.96); }
+  }
+  @keyframes atabIn {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes tabIn {
+    from { opacity: 0; transform: translateX(18px) scale(.99); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes bannerIn {
+    0% { opacity: 0; transform: translate(-50%, calc(-50% + 20px)) scale(.8); }
+    55% { opacity: 1; transform: translate(-50%, calc(-50% - 3px)) scale(1.02); }
+    100% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  }
+  @keyframes bannerOut {
+    to { opacity: 0; transform: translate(-50%, calc(-50% + 14px)) scale(.95); }
+  }
+  @keyframes ccIn {
+    0% { opacity: 0; transform: translateY(-8px) scale(.96); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes ccOut {
+    to { opacity: 0; transform: translateY(-6px) scale(.97); }
+  }
+  @keyframes ghostIn {
+    0% { opacity: 0; transform: scale(.85) rotate(-2deg); }
+    100% { opacity: 1; transform: scale(1) rotate(0); }
+  }
+  @keyframes ghostOut {
+    to { opacity: 0; transform: scale(.92) rotate(2deg); }
+  }
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes topbarIn {
+    from { opacity: 0; transform: translateY(-14px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes canvasIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes statusIn {
+    0% { opacity: .3; transform: scale(.9); }
+    55% { transform: scale(1.03); }
+    100% { opacity: 1; transform: scale(1); }
+  }
+  @keyframes eventIn {
+    from { opacity: 0; transform: translateX(12px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes lineIn {
+    from { opacity: .1; }
+    to { opacity: 1; }
+  }
+  @keyframes errIn {
+    0% { opacity: 0; transform: translateY(-6px) scale(.96); }
+    55% { opacity: 1; transform: translateY(1px) scale(1.01); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes checkPop {
+    0% { transform: rotate(-45deg) scale(.25); }
+    55% { transform: rotate(-45deg) scale(1.2); }
+    100% { transform: rotate(-45deg) scale(1); }
+  }
+  @keyframes sheen {
+    from { background-position: 0% 0; }
+    to { background-position: 100% 0; }
+  }
+  @keyframes eqDrift {
+    from { background-position-x: 0; }
+    to { background-position-x: 15px; }
+  }
+  @keyframes logoGlow {
+    from { filter: drop-shadow(0 0 6px rgba(30, 215, 96, .35)); }
+    to { filter: drop-shadow(0 0 13px rgba(30, 215, 96, .6)); }
+  }
+  @keyframes logoPulse {
+    from { box-shadow: 0 0 18px rgba(30, 215, 96, .28), inset 0 0 14px rgba(30, 215, 96, .1); }
+    to { box-shadow: 0 0 36px rgba(30, 215, 96, .5), inset 0 0 22px rgba(30, 215, 96, .18); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .001ms !important;
+    }
+    body.anim-layout #main { transition: none !important; }
+  }
+
+  /* ══════════════════════════════════════════════════════════════════
+     REDESIGN: спокойный фон, единые анимации, тайловые окна, редактор
+     арены внутри окна, увеличенные элементы управления.
+     ══════════════════════════════════════════════════════════════════ */
+  :root {
+    --dur-fast: 140ms;
+    --dur: 220ms;
+    --dur-slow: 320ms;
+    --ease: cubic-bezier(.22, 1, .36, 1);
+    --tile-gap: 10px;
+  }
+  body {
+    font-size: 15px;
+    background:
+      radial-gradient(var(--dot) 1px, transparent 1.5px),
+      linear-gradient(180deg, var(--bg2), var(--bg));
+    background-size: 26px 26px, auto;
+  }
+  #topbar::after { opacity: .45; }
+  button, select {
+    height: 32px; font-size: 13px; padding: 5px 11px;
+    transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease,
+      color var(--dur-fast) ease, box-shadow var(--dur-fast) ease, transform var(--dur-fast) ease;
+  }
+  button.ibtn { width: 32px; }
+  button.ibtn svg { width: 18px; height: 18px; }
+  label.chk { font-size: 13px; }
+
+  /* Верхняя панель: только окна, управление симуляцией и аккаунт */
+  #topbar { padding: 9px 16px; gap: 10px; flex-wrap: nowrap; overflow-x: auto; min-height: 60px; }
+  #topbar .logo { font-size: 16px; margin-right: 6px; }
+  #topbar .logo .logo-img { width: 34px; height: 34px; }
+  .tb-windows, .tb-sim { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .tb-windows button, .tb-sim button { width: 36px; height: 36px; border-radius: 10px; }
+  .tb-windows button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .tb-sim button.primary { background: var(--accent); color: var(--on-accent); }
+  #topbar .sep { height: 28px; }
+  .account-chip { height: 46px; }
+  #compile-status {
+    display: inline-flex; align-items: center; height: 28px; max-width: 190px; padding: 0 10px;
+    font-size: 12px; border-radius: 8px; background: var(--bg3); border: 1px solid var(--line);
+  }
+  .toolbar-extras { flex: 1; min-width: 0; }
+
+  /* Окно «Симуляция» */
+  .win.win-sim { overflow: visible; }
+  .win-sim .win-body, .win-sim .win-content { overflow: visible; }
+  .win-sim .win-content { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
+  .sim-field { display: flex; flex-direction: column; gap: 7px; }
+  .sim-field > label { font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-family: var(--mono); font-weight: 700; }
+  .sim-field select { width: 100%; height: 40px; font-size: 14px; padding: 6px 12px; border-radius: 10px; }
+  .sim-field .dd { display: flex; width: 100%; }
+  .sim-field .dd-btn { width: 100%; max-width: none; height: 40px; font-size: 14px; border-radius: 10px; padding: 6px 12px; }
+  .sim-field .dd-menu { width: 100%; min-width: 0; }
+  .sim-actions { display: flex; align-items: center; gap: 8px; }
+  .sim-actions button { width: 36px; height: 36px; }
+  .sim-note { font-size: 12px; color: var(--muted); line-height: 1.35; }
+
+  /* Тайловые окна: позицию и размер задаёт windowLayout.js, перекрытий нет */
+  .win {
+    position: fixed;
+    min-width: 0 !important; min-height: 0 !important;
+    max-width: none !important; max-height: none !important;
+    transition:
+      left var(--dur) var(--ease), top var(--dur) var(--ease),
+      width var(--dur) var(--ease), height var(--dur) var(--ease),
+      box-shadow var(--dur) ease, border-color var(--dur) ease, opacity var(--dur) ease;
+  }
+  .win.open { display: flex; }
+  .win.layout-hidden { display: none !important; }
+  .win.opening { animation: winIn var(--dur-slow) var(--ease) both; }
+  .win.closing { animation: winOut 190ms ease-in forwards; pointer-events: none; }
+  .win.minimizing { animation: winMinimize 180ms ease-in both; }
+  .win.maximizing { animation: winPop 220ms var(--ease) both; }
+  .win.dragging-tile { opacity: .5; transition: none; }
+  #judge, #telemetry, #arena-panel, #builder-panel { animation: none; }
+  #win-drag-ghost {
+    position: fixed; z-index: 90; pointer-events: none; padding: 7px 12px;
+    font-size: 13px; font-weight: 600; color: var(--text); background: var(--panel);
+    border: 1px solid var(--accent); border-radius: 10px; box-shadow: var(--shadow);
+  }
+  .win .win-resize, .win [class^="win-resize"] { display: none !important; }
+  .win-header { cursor: grab; padding: 11px 14px; }
+  .win.pinned .win-header { cursor: default; }
+  .win-header.dragging { cursor: grabbing; }
+  .win-header h4 { font-size: 13px; }
+  .win-header h4::before { height: 15px; width: 4px; }
+  .win-controls { gap: 5px; }
+  .win-controls .ibtn { width: 30px; height: 30px; }
+  .win-content { padding: 14px; }
+  .win.minimized { height: auto !important; max-height: 52px; }
+  .win.minimized .win-header { height: 48px; border-bottom: 0; border-radius: 14px; }
+  .win.maximized { border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; }
+  .win.maximized .win-header { border-radius: 0; }
+  .win.maximized .win-content { padding: 18px 22px; }
+  .win-max-btn.active { background: var(--accent-soft); color: var(--accent); }
+  .win-settings .CodeMirror, .win-editor { max-width: none !important; }
+
+  @keyframes winPop {
+    0% { opacity: .72; transform: scale(.985); }
+    60% { opacity: 1; transform: scale(1.004); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes tabPaneIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  /* Редактор арены: кнопки-вкладки и содержимое в одном окне */
+  .win-arena .win-toolbar.ap-tabs {
+    display: flex; flex-wrap: wrap; gap: 6px; padding: 9px 12px;
+    background: var(--bg); border-bottom: 1px solid var(--line);
+  }
+  .ap-tab {
+    display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 10px;
+    border-radius: 10px; font-size: 12.5px; font-weight: 600; color: var(--muted);
+    background: var(--bg3); border: 1px solid var(--line); white-space: nowrap;
+    transition: all var(--dur-fast) ease;
+  }
+  .ap-tab svg { width: 16px; height: 16px; flex: none; }
+  .ap-tab:hover { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+  .ap-tab.sel, .ap-tab.active {
+    color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-soft2);
+  }
+  .win-arena .ap-content { display: flex; flex-direction: column; gap: 8px; overflow: hidden; padding: 12px 14px; }
+  .ap-tabs-body { flex: 1; min-height: 0; overflow: auto; padding-right: 4px; }
+  #ap-tabs-body > .pop, #ap-tabs-body > .eedit {
+    position: static !important; inset: auto !important; width: auto !important; max-width: none !important;
+    max-height: none !important; margin: 0; padding: 2px 2px 10px; border: 0; border-radius: 0;
+    background: transparent; box-shadow: none; animation: tabPaneIn var(--dur) var(--ease) both;
+    font-size: 14px; overflow: visible;
+  }
+  #ap-tabs-body > .pop.closing, #ap-tabs-body > .eedit.closing { animation: popOut 150ms ease-in forwards; }
+  #ap-tabs-body > .pop > .pop-x { display: none; }
+  #ap-tabs-body > .eedit {
+    position: relative !important; margin-top: 10px; padding: 14px 2px 4px;
+    border-top: 1px solid var(--line2);
+  }
+  #ap-tabs-body > .eedit > .pop-x { top: 8px; right: 2px; }
+  #ap-tabs-body .ap-sec { font-size: 12px; margin: 14px 0 8px; }
+  #ap-tabs-body .ap-sec:first-child { margin-top: 2px; }
+  #ap-tabs-body .ap-lbl { font-size: 13px; gap: 8px; margin: 9px 0; }
+  #ap-tabs-body .ap-lbl select, #ap-tabs-body .ap-lbl input[type=number] { height: 32px; font-size: 13px; }
+  #ap-tabs-body .ap-row { gap: 8px; margin: 9px 0; }
+  #ap-tabs-body .ap-row button { height: 34px; font-size: 13px; padding: 5px 12px; }
+  #ap-tabs-body .ap-val { font-size: 13px; }
+  #ap-tabs-body .ap-hint { font-size: 12px; }
+  #ap-tabs-body .chip-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; margin: 8px 0; }
+  #ap-tabs-body .type-chip {
+    display: flex; flex-direction: column; align-items: center; gap: 6px; height: auto;
+    padding: 12px 6px 9px; border-radius: 12px; font-size: 13px; line-height: 1.2;
+  }
+  #ap-tabs-body .type-chip svg { width: 44px; height: 44px; flex: none; }
+  #ap-tabs-body .type-chip.sel { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  #ap-tabs-body .num-row { gap: 8px; margin: 7px 0; }
+  #ap-tabs-body .num-row .lb { font-size: 13px; }
+  #ap-tabs-body .num-row input[type=number] { height: 32px; font-size: 13px; }
+  #ap-tabs-body h5 { font-size: 15px; margin: 0 0 10px; }
+  .ap-content .ap-hint { flex: none; border-top: 1px solid var(--line); padding-top: 8px; font-size: 12px; }
+
+  /* Поле: секция общего освещения */
+  .gen-light-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+  .gen-light-row input[type=range] { flex: 1; accent-color: var(--accent); }
+  .gen-light-row input[type=color] { width: 44px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; }
+  .gen-light-row .ap-val { min-width: 42px; }
+
+  /* Универсальные плавные переходы для вкладок, списков и подпанелей */
+  .help-tabs { gap: 6px; }
+  .help-tab { height: 34px; font-size: 13px; padding: 6px 14px; border-radius: 9px 9px 0 0; transition: all var(--dur-fast) ease; }
+  .help-panel h4 { font-size: 14px; }
+  .help-panel p, .help-panel ul { font-size: 13px; }
+  .settings-row > label { font-size: 13px; }
+  .settings-row > select { height: 34px; font-size: 13px; }
+  .settings-section-title { font-size: 12px; }
+
+  @media (max-width: 900px) {
+    #topbar { padding: 7px 10px; gap: 6px; }
+    .account-chip { padding-right: 10px; }
+    .ac-meta { display: none; }
+    .account-chip { padding: 3px; }
+  }
+  @media (max-width: 720px) {
+    /* На узком экране — одна колонка/лист: тайловая раскладка не применяется */
+    .win { transition: none; }
+    .win-sim { overflow: hidden; }
+  }
+
+  /* Кнопки внутри вкладок редактора арены: компактные, с иконкой 16px */
+  #ap-tabs-body .ap-row > button {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    width: auto; flex: none; max-width: 100%;
+  }
+  #ap-tabs-body .ap-row.ap-col > button { width: 100%; }
+  #ap-tabs-body .ap-row button > svg,
+  #ap-tabs-body .ap-row button > .bi {
+    width: 16px; height: 16px; margin: 0; flex: none; vertical-align: middle;
+  }
+  #ap-tabs-body .ap-lbl > svg, #ap-tabs-body .ap-lbl button > svg { width: 16px; height: 16px; flex: none; }
+  #ap-tabs-body .surf-tool { display: inline-flex; align-items: center; gap: 4px; }
+  #arena-panel .win-toolbar.ap-tabs { gap: 4px; padding: 9px 10px; }
+  .ap-tab { padding: 0 7px; gap: 4px; font-size: 12px; }
+  .ap-tab svg { width: 15px; height: 15px; }
+</style>
+</head>
+<body>
+
+<!-- SVG-иконки -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="3" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3" y="14" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="14" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+    <symbol id="i-unlink" viewBox="0 0 24 24"><path d="M8 12l-2.5 2.5a3.5 3.5 0 0 0 5 5L13 17M16 12l2.5-2.5a3.5 3.5 0 0 0-5-5L11 7M4 4l16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="9.5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 17l4.5-4.5 3 3L16 11l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-robot" viewBox="0 0 24 24"><path d="M12 2.5v2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="2.4" r="1.1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4.5" y="6" width="15" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2.8 10v4M21.2 10v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="9.3" cy="11.5" r="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="14.7" cy="11.5" r="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.5 15h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7V5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.6M4 4v4.6h4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.2A9.4 9.4 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7M6.3 6.8C3.9 8.5 2.5 12 2.5 12s3.5 6 9.5 6a9.8 9.8 0 0 0 3.8-.8M9.9 9.9a3 3 0 0 0 4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12h6M9 16h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 22V12M12 12v10M15 12v10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 0-5 5c0 2.8 2.2 5 5 5s5-2.2 5-5a5 5 0 0 0-5-5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 17v3M10.5 20h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-terminal-alt" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12h6M9 16h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-terrain" viewBox="0 0 24 24"><path d="M4 18h16M8 18l4-8 4 8M16 18l-4-8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-snowflake" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9l-14.2 14.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-sand" viewBox="0 0 24 24"><path d="M4 16c2-4 5-6 9-6s7 2 9 6M4 19c2-3 5-5 9-5s7 2 9 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-carpet" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 10h14M5 14h14M5 18h14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-rubber" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 4v6M12 14v6M4 12h6M14 12h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-file-plus" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><polyline points="14 2 14 8 20 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="18" x2="12" y2="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><line x1="9" y1="15" x2="15" y2="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><polyline points="7 10 12 15 17 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="15" x2="12" y2="3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-library" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><polyline points="8 18 2 12 8 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 1 5 5c0 2.5-3 6.5-5 10-2-3.5-5-7.5-5-10a5 5 0 0 1 5-5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/><circle cx="5" cy="12" r="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-tool" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M7 16l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12a10.9 10.9 0 0 1 5-2c3 0 5 2 5 2s-2 2-5 2a10.9 10.9 0 0 1-5-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><line x1="12" y1="21" x2="12" y2="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><line x1="20" y1="21" x2="20" y2="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><polyline points="17 8 12 3 7 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="3" x2="12" y2="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-rotate-cw" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1 5-2 8-2 4 1 4 1v12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-link-2" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-unlink-2" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><line x1="1" y1="1" x2="23" y2="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 17v-4M12 9h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-field" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 12h18M12 3v18" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-brush" viewBox="0 0 24 24"><path d="M12 19l7-7 3 3-7 7-3-3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 13l-1.5-7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><polyline points="3.27 6.96 12 12.01 20.73 6.96" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="12" y1="22.08" x2="12" y2="12.01" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><polyline points="17 21 17 13 7 13 7 21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><polyline points="16 17 21 12 16 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><line x1="21" y1="12" x2="9" y2="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-login" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><polyline points="10 17 15 12 10 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><line x1="15" y1="12" x2="3" y2="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <!-- Window control icons -->
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M9 3H3v6M15 3h6v6M9 21H3v-6M15 21h6v-6M3 9l6-6M21 9l-6-6M3 15l6 6M21 15l-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <!-- Missing icons for account modal -->
+    <symbol id="i-grad" viewBox="0 0 24 24"><path d="M21 21H3M3 17h18M7 17l5-8 5 8M12 17v-8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 0 1 0-8 4 4 0 0 1 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<header id="topbar">
+  <span class="logo"><img class="logo-img" src="assets/logo.png" alt=""> <span><b>Test</b>Chamber</span></span>
+  <nav class="tb-windows" aria-label="Окна">
+    <button id="btn-judge-eye" class="ibtn" data-i18n-tt="tt.judge"><svg><use href="#i-eye"/></svg></button>
+    <button id="btn-telemetry-eye" class="ibtn" data-i18n-tt="tt.telemetry"><svg><use href="#i-chart"/></svg></button>
+    <button id="btn-code-eye" class="ibtn" data-i18n-tt="tt.code"><svg><use href="#i-code"/></svg></button>
+    <button id="btn-builder" class="ibtn" data-i18n-tt="tt.builder"><svg><use href="#i-tool"/></svg></button>
+    <button id="btn-arena-edit" class="ibtn" data-i18n-tt="tt.arenaEdit"><svg><use href="#i-grid"/></svg></button>
+    <button id="btn-simulation" class="ibtn" data-i18n-tt="tt.simulation" title="Симуляция: арена, робот, скорость"><svg><use href="#i-sliders"/></svg></button>
+    <button id="btn-settings" class="ibtn" data-i18n-tt="tt.settings"><svg><use href="#i-gear"/></svg></button>
+    <button id="btn-help" class="ibtn" data-i18n-tt="tt.help"><svg><use href="#i-help"/></svg></button>
+  </nav>
+  <div class="sep"></div>
+  <div class="tb-sim" aria-label="Управление симуляцией">
+    <button id="btn-start" class="primary ibtn" data-i18n-tt="tt.start"><svg><use href="#i-play"/></svg></button>
+    <button id="btn-pause" class="ibtn" disabled data-i18n-tt="tt.pause"><svg><use href="#i-pause"/></svg></button>
+    <button id="btn-stop" class="ibtn" disabled data-i18n-tt="tt.stop"><svg><use href="#i-stop"/></svg></button>
+    <button id="btn-reset" class="ibtn" data-i18n-tt="tt.reset"><svg><use href="#i-reset"/></svg></button>
+  </div>
+  <span class="flex-spacer"></span>
+  <button id="btn-account" class="account-chip" data-role="guest" data-i18n-tt="tt.account">
+    <span class="ac-avatar" id="ac-avatar"><svg><use href="#i-user"/></svg></span>
+    <span class="ac-meta">
+      <span class="ac-name" id="ac-name" data-i18n="acc.guest">Гость</span>
+      <span class="ac-role" id="ac-role" data-i18n="acc.signin">Войти</span>
+    </span>
+  </button>
+</header>
+
+<main id="main">
+  <section id="viewport-pane">
+    <!-- Судейство — унифицированное окно -->
+    <div class="win win-judge" id="judge">
+      <div class="win-header">
+        <h4 id="judge-title" data-i18n="judge.title">Судейство</h4>
+        <div class="win-controls">
+          <button class="ibtn" id="jdg-minimize" data-i18n-tt="tt.minimize"><svg><use href="#i-minus"/></svg></button>
+          <button class="ibtn" id="jdg-pin" data-i18n-tt="tt.pin"><svg><use href="#i-pin"/></svg></button>
+          <button class="ibtn" id="jdg-close" data-i18n-tt="tt.close"><svg><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+      <div class="win-body">
+        <div class="win-content">
+          <div id="judge-rows"></div>
+          <div id="judge-events"></div>
+        </div>
+      </div>
+      <!-- Resize handles -->
+      <div class="win-resize" id="jdg-resize"></div>
+      <div class="win-resize-n"></div>
+      <div class="win-resize-s"></div>
+      <div class="win-resize-e"></div>
+      <div class="win-resize-w"></div>
+      <div class="win-resize-ne"></div>
+      <div class="win-resize-nw"></div>
+      <div class="win-resize-se"></div>
+      <div class="win-resize-sw"></div>
+    </div>
+
+    <!-- Телеметрия — унифицированное окно -->
+    <div class="win win-telemetry" id="telemetry">
+      <div class="win-header">
+        <h4><span data-i18n="tele.title">Телеметрия</span></h4>
+        <div class="win-controls">
+          <button class="ibtn" id="tele-cfg" data-i18n-tt="tt.teleChannels" title="Какие каналы показывать"><svg><use href="#i-gear"/></svg></button>
+          <button class="ibtn" id="tel-minimize" data-i18n-tt="tt.minimize"><svg><use href="#i-minus"/></svg></button>
+          <button class="ibtn" id="tel-pin" data-i18n-tt="tt.pin"><svg><use href="#i-pin"/></svg></button>
+          <button class="ibtn" id="tel-close" data-i18n-tt="tt.close"><svg><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+      <div class="win-body">
+        <div class="win-content">
+          <canvas id="tele-move" width="432" height="112"></canvas>
+          <div class="legend" id="tele-lg1"></div>
+          <canvas id="tele-sens" width="432" height="112"></canvas>
+          <div class="legend" id="tele-lg2"></div>
+        </div>
+      </div>
+      <!-- Resize handles -->
+      <div class="win-resize" id="tel-resize"></div>
+      <div class="win-resize-n"></div>
+      <div class="win-resize-s"></div>
+      <div class="win-resize-e"></div>
+      <div class="win-resize-w"></div>
+      <div class="win-resize-ne"></div>
+      <div class="win-resize-nw"></div>
+      <div class="win-resize-se"></div>
+      <div class="win-resize-sw"></div>
+    </div>
+    <div id="banner"><h2 id="banner-title"></h2><p id="banner-text"></p></div>
+  </section>
+</main>
+
+<!-- Оверлей: Настройки — унифицированное окно -->
+<div class="win win-settings" id="settings-overlay">
+  <div class="win-header">
+    <h4><span data-i18n="ov.settings">Настройки</span></h4>
+    <div class="win-controls">
+      <button class="ibtn" id="set-minimize" data-i18n-tt="tt.minimize"><svg><use href="#i-minus"/></svg></button>
+      <button class="ibtn" id="set-pin" data-i18n-tt="tt.pin"><svg><use href="#i-pin"/></svg></button>
+      <button class="ibtn" id="set-close" data-i18n-tt="tt.close"><svg><use href="#i-close"/></svg></button>
+    </div>
+  </div>
+  <div class="win-body">
+    <div class="win-content">
+      <!-- Секция: Интерфейс -->
+      <div class="settings-section">
+        <div class="settings-section-title">Интерфейс</div>
+        <div class="settings-row">
+          <label data-i18n="set.theme">Тема</label>
+          <select id="set-theme">
+            <option value="dark" data-i18n="set.theme.dark">Тёмная</option>
+            <option value="light" data-i18n="set.theme.light">Светлая</option>
+          </select>
+        </div>
+        <div class="settings-row">
+          <label data-i18n="set.lang">Язык интерфейса</label>
+          <select id="set-lang">
+            <option value="ru">Русский</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Секция: Реализм физики -->
+      <div class="settings-section">
+        <div class="settings-section-title">Реализм физики</div>
+        <div class="settings-row">
+          <label data-i18n="set.noise">Шумы датчиков</label>
+          <select id="set-noise">
+            <option value="0" data-i18n="set.off">Выкл</option>
+            <option value="1" data-i18n="set.low">Лёгкий</option>
+            <option value="2" data-i18n="set.mid">Средний</option>
+            <option value="3" data-i18n="set.high">Сильный</option>
+          </select>
+        </div>
+        <div class="settings-row">
+          <label data-i18n="set.slip">Проскальзывание моторов</label>
+          <select id="set-slip">
+            <option value="0" data-i18n="set.off">Выкл</option>
+            <option value="1" data-i18n="set.low">Лёгкий</option>
+            <option value="2" data-i18n="set.mid">Средний</option>
+            <option value="3" data-i18n="set.high">Сильный</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Секция: Робот (Н34) -->
+      <div class="settings-section">
+        <div class="settings-section-title">Робот (физика)</div>
+        <div class="settings-row">
+          <label>Масса робота (кг)</label>
+          <input type="range" id="set-robot-mass" min="0.3" max="3.0" step="0.1" value="0.9">
+          <span class="ap-val" id="set-robot-mass-val">0.9</span>
+        </div>
+        <div class="settings-row">
+          <label>Множитель инерции</label>
+          <input type="range" id="set-robot-inertia" min="0.5" max="2.0" step="0.1" value="1.0">
+          <span class="ap-val" id="set-robot-inertia-val">1.0</span>
+        </div>
+        <div class="settings-row">
+          <label>Режим привода</label>
+          <select id="set-drive-model">
+            <option value="0">Кинематический (совместимость)</option>
+            <option value="1">Моментный (DC motor model)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Секция: Симуляция -->
+      <div class="settings-section">
+        <div class="settings-section-title">Симуляция</div>
+        <div class="settings-row">
+          <label>Физический шаг (Гц)</label>
+          <select id="set-phys-hz">
+            <option value="60">60</option>
+            <option value="120" selected>120</option>
+            <option value="240">240</option>
+          </select>
+        </div>
+      </div>
+
+      <p class="hint" data-i18n="set.note">Примеры скетчей, справка и панели редакторов — на русском.</p>
+    </div>
+  </div>
+  <!-- Resize handles -->
+  <div class="win-resize" id="set-resize"></div>
+  <div class="win-resize-n"></div>
+  <div class="win-resize-s"></div>
+  <div class="win-resize-e"></div>
+  <div class="win-resize-w"></div>
+  <div class="win-resize-ne"></div>
+  <div class="win-resize-nw"></div>
+  <div class="win-resize-se"></div>
+  <div class="win-resize-sw"></div>
+</div>
+
+<!-- Оверлей: Справка — унифицированное окно с вкладками -->
+<div class="win win-help" id="help-overlay">
+  <div class="win-header">
+    <h4><span data-i18n="ov.help">Справка</span></h4>
+    <div class="win-controls">
+      <button class="ibtn" id="help-minimize" data-i18n-tt="tt.minimize"><svg><use href="#i-minus"/></svg></button>
+      <button class="ibtn" id="help-pin" data-i18n-tt="tt.pin"><svg><use href="#i-pin"/></svg></button>
+      <button class="ibtn" id="help-close" data-i18n-tt="tt.close"><svg><use href="#i-close"/></svg></button>
+    </div>
+  </div>
+  <div class="win-body">
+    <div class="help-tabs">
+      <button class="help-tab active" data-tab="controls">Управление</button>
+      <button class="help-tab" data-tab="editor">Редактор кода</button>
+      <button class="help-tab" data-tab="robot">Редактор робота</button>
+      <button class="help-tab" data-tab="arena">Редактор арены</button>
+      <button class="help-tab" data-tab="api">Arduino API</button>
+    </div>
+    <div class="win-content">
+      <div class="help-panel active" id="help-controls">
+        <h4>Управление камерой</h4>
+        <p><kbd>ЛКМ</kbd> + перетаскивание — вращение камеры</p>
+        <p><kbd>ПКМ</kbd> + перетаскивание — панорамирование</p>
+        <p><kbd>Колёсико</kbd> — зум</p>
+        <p><kbd>Shift + ЛКМ</kbd> — панорамирование (альтернатива ПКМ)</p>
+        <h4>Горячие клавиши</h4>
+        <p><kbd>G</kbd> — режим гизмо (перемещение/поворот/масштаб)</p>
+        <p><kbd>Q / E</kbd> — поворот выделенного объекта</p>
+        <p><kbd>Del</kbd> — удалить выделенный объект</p>
+        <p><kbd>Ctrl+S</kbd> — сохранить</p>
+        <p><kbd>Esc</kbd> — снять выделение / закрыть поповеры</p>
+        <p><kbd>Ctrl+E</kbd> — открыть/закрыть редактор кода</p>
+        <p><kbd>Пробел</kbd> — запуск/пауза симуляции</p>
+      </div>
+      <div class="help-panel" id="help-editor">
+        <h4>Редактор кода</h4>
+        <p>Встроенный редактор на базе CodeMirror с подсветкой C/C++ синтаксиса.</p>
+        <h4>Панель инструментов (сверху)</h4>
+        <p><kbd>Новый</kbd> — создать чистый скетч</p>
+        <p><kbd>Импорт</kbd> — загрузить .ino/.txt файл</p>
+        <p><kbd>Экспорт</kbd> — сохранить скетч в файл</p>
+        <p><kbd>Библиотеки</kbd> — менеджер пользовательских библиотек</p>
+        <p><kbd>Serial-монитор</kbd> — открыть терминал</p>
+        <p><kbd>Примеры</kbd> — выбор готового скетча</p>
+        <h4>Автосохранение</h4>
+        <p>Скетч сохраняется автоматически в localStorage при каждом изменении.</p>
+      </div>
+      <div class="help-panel" id="help-robot">
+        <h4>Редактор робота</h4>
+        <p><kbd>Добавить</kbd> — добавить деталь (брусок/цилиндр) или устройство (датчики, серво)</p>
+        <p><kbd>Корпус</kbd> — включить/отключить основной блок робота</p>
+        <p><kbd>Рисовать</kbd> — кисть по граням деталей (размер в мм)</p>
+        <p><kbd>Сохранить</kbd> — экспорт/импорт конфигурации робота (JSON)</p>
+        <h4>Настройка объектов</h4>
+        <p>Клик по детали/датчику — окно редактирования: позиция (X/Y/Z), повороты, цвет, размер</p>
+        <p>Двойной клик — переключение режима гизмо: стрелки ↔ кольца</p>
+        <p>G — режим гизмо, Q/E — поворот, Del — удалить</p>
+      </div>
+      <div class="help-panel" id="help-arena">
+        <h4>Редактор арены</h4>
+        <p><kbd>Объект</kbd> — добавить препятствие (ящик, стена, рампа, бочка и др.)</p>
+        <p><kbd>Рисовать</kbd> — кисть по полу и объектам (инструменты: кисть, прямоугольник, круг, линия, заливка, ластик, картинка)</p>
+        <p><kbd>Сохранить</kbd> — сохранить всё / экспорт / импорт / очистка</p>
+        <p><kbd>Поле</kbd> — размер арены, цвета фона/пола/стен, общее освещение (яркость и цвет), очистка краски и объектов</p>
+        <p><kbd>Маршрут</kbd> — маркеры трассы, правила судьи (для режимов «Линия», «Лабиринт»)</p>
+        <p><kbd>Свет</kbd> — установка подвесных ламп (PointLight), перетаскивание, настройка цвета/интенсивности</p>
+        <p><kbd>Поверхности</kbd> — рисование карты трения теми же инструментами, что и рисование: кисть, прямоугольник, круг, линия, ластик</p>
+      </div>
+      <div class="help-panel" id="help-api">
+        <h4>Arduino API (виртуальная плата)</h4>
+        <h5>Двигатели</h5>
+        <p><code>motorL(speed)</code>, <code>motorR(speed)</code> — скорость -255..255</p>
+        <p><code>motors(left, right)</code> — оба мотора сразу</p>
+        <h5>Датчики</h5>
+        <p><code>lineL()</code>, <code>lineC()</code>, <code>lineR()</code> — датчики линии (0/1)</p>
+        <p><code>sonar()</code> — расстояние в см</p>
+        <p><code>bumper()</code> — бампер (true/false)</p>
+        <p><code>gyro()</code> — угол рыскания в градусах</p>
+        <p><code>color()</code> — RGB датчик цвета</p>
+        <p><code>light()</code> — освещённость</p>
+        <h5>Сервопривод</h5>
+        <p><code>servo(angle)</code> — установка угла 0..180°</p>
+        <h5>Энкодеры</h5>
+        <p><code>encL()</code>, <code>encR()</code> — тики энкодеров (сброс при старте)</p>
+        <h5>Управление</h5>
+        <p><code>delay(ms)</code> — пауза</p>
+        <p><code>print(...)</code> — вывод в Serial-монитор</p>
+        <p><code>reset()</code> — программный сброс робота</p>
+      </div>
+    </div>
+  </div>
+  <!-- Resize handles -->
+  <div class="win-resize" id="help-resize"></div>
+  <div class="win-resize-n"></div>
+  <div class="win-resize-s"></div>
+  <div class="win-resize-e"></div>
+  <div class="win-resize-w"></div>
+  <div class="win-resize-ne"></div>
+  <div class="win-resize-nw"></div>
+  <div class="win-resize-se"></div>
+  <div class="win-resize-sw"></div>
+</div>
+
+<!-- Оверлей: Аккаунт (вход / регистрация / профиль) -->
+<div class="overlay" id="account-overlay">
+  <div class="modal account-modal">
+    <button class="ac-close" data-close="account-overlay" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    <div class="ac-grid">
+      <aside class="ac-brand">
+        <div class="ac-brand-logo"><img src="assets/logo.png" alt="TESTCHAMBER"></div>
+        <h2><b>Test</b>Chamber</h2>
+        <p class="ac-brand-sub" data-i18n="acc.brand.sub">Симулятор робо-гонок с настоящим Arduino-кодом.</p>
+        <ul class="ac-brand-points">
+          <li data-i18n="acc.brand.p1">Личная рабочая область.</li>
+          <li data-i18n="acc.brand.p2">Классы: руководитель и участники.</li>
+          <li data-i18n="acc.brand.p3">Работает офлайн.</li>
+        </ul>
+        <div class="ac-brand-foot" data-i18n="acc.brand.foot">Без аккаунта симулятор тоже полностью работает.</div>
+      </aside>
+      <section class="ac-main">
+        <!-- Вход / регистрация -->
+        <div id="ac-auth">
+          <div class="ac-tabs">
+            <button type="button" id="ac-tab-login" class="sel" data-i18n-tt="acc.tab.login"><svg><use href="#i-user"/></svg><span data-i18n="acc.tab.login">Вход</span></button>
+            <button type="button" id="ac-tab-register" data-i18n-tt="acc.tab.register"><svg><use href="#i-user"/></svg><span data-i18n="acc.tab.register">Регистрация</span></button>
+          </div>
+          <form id="ac-login-form" class="ac-form">
+            <label class="ac-field"><span data-i18n="acc.field.login">Логин</span>
+              <input id="ac-login-login" type="text" autocomplete="username" maxlength="24"></label>
+            <label class="ac-field"><span data-i18n="acc.field.password">Пароль</span>
+              <input id="ac-login-pass" type="password" autocomplete="current-password" maxlength="64"></label>
+            <div class="ac-err" id="ac-login-err"></div>
+            <button type="submit" class="primary ac-submit" data-i18n-tt="acc.login.submit"><svg><use href="#i-login"/></svg><span data-i18n="acc.login.submit">Войти</span></button>
+            <p class="ac-hint-text" data-i18n="acc.login.hint">Логин и пароль задаются при регистрации на этом устройстве.</p>
+          </form>
+          <form id="ac-reg-form" class="ac-form" style="display:none">
+            <div class="ac-role-pick" id="ac-role-pick">
+              <button type="button" data-role="solo" class="sel">
+                <svg><use href="#i-user"/></svg>
+                <b data-i18n="acc.reg.solo">Отдельно</b>
+                <small data-i18n="acc.reg.solo.d">Личный аккаунт без класса.</small>
+              </button>
+              <button type="button" data-role="student">
+                <svg><use href="#i-grad"/></svg>
+                <b data-i18n="acc.reg.student">Участник класса</b>
+                <small data-i18n="acc.reg.student.d">Войти в класс по коду.</small>
+              </button>
+              <button type="button" data-role="teacher">
+                <svg><use href="#i-users"/></svg>
+                <b data-i18n="acc.reg.teacher">Создать класс</b>
+                <small data-i18n="acc.reg.teacher.d">Новый класс и код.</small>
+              </button>
+            </div>
+            <label class="ac-field"><span data-i18n="acc.field.name">Имя</span>
+              <input id="ac-reg-name" type="text" autocomplete="name" maxlength="40"></label>
+            <label class="ac-field"><span data-i18n="acc.field.login">Логин</span>
+              <input id="ac-reg-login" type="text" autocomplete="username" maxlength="24"></label>
+            <label class="ac-field"><span data-i18n="acc.field.password">Пароль</span>
+              <input id="ac-reg-pass" type="password" autocomplete="new-password" maxlength="64"></label>
+            <label class="ac-field" id="ac-reg-classcode-wrap" style="display:none"><span data-i18n="acc.field.classcode">Код класса</span>
+              <input id="ac-reg-classcode" type="text" maxlength="6" style="text-transform:uppercase;letter-spacing:2px"></label>
+            <label class="ac-field" id="ac-reg-classname-wrap" style="display:none"><span data-i18n="acc.field.classname">Название класса</span>
+              <input id="ac-reg-classname" type="text" maxlength="40"></label>
+            <div class="ac-err" id="ac-reg-err"></div>
+            <button type="submit" class="primary ac-submit" data-i18n-tt="acc.reg.submit"><span data-i18n="acc.reg.submit">Создать аккаунт</span></button>
+            <p class="ac-hint-text" data-i18n="acc.reg.hint">Пароль от 4 символов.</p>
+          </form>
+          <div class="ac-guest-row">
+            <button type="button" id="ac-guest" class="ac-link" data-i18n-tt="acc.guest.continue"><svg><use href="#i-user"/></svg><span data-i18n="acc.guest.continue">Продолжить без аккаунта</span></button>
+          </div>
+        </div>
+        <!-- Профиль -->
+        <div id="ac-profile" style="display:none">
+          <div class="ac-profile-head">
+            <span class="ac-avatar lg" id="ac-p-avatar">?</span>
+            <div>
+              <div class="ac-p-name" id="ac-p-name">—</div>
+              <div class="ac-p-login" id="ac-p-login">@—</div>
+            </div>
+            <span class="ac-badge" id="ac-p-role">—</span>
+          </div>
+          <div class="ac-card">
+            <div class="ac-card-title" data-i18n="acc.profile.class">Класс</div>
+            <div id="ac-p-class-body"></div>
+          </div>
+          <div class="ac-card">
+            <div class="ac-card-title" data-i18n="acc.profile.workspace">Рабочая область</div>
+            <div class="ac-stats" id="ac-p-stats"></div>
+            <div class="ac-row">
+              <button type="button" id="ac-save-ws" class="primary" data-i18n-tt="acc.profile.save"><svg><use href="#i-save"/></svg><span data-i18n="acc.profile.save">Сохранить работу</span></button>
+              <button type="button" id="ac-load-ws" data-i18n-tt="acc.profile.load"><svg><use href="#i-upload"/></svg><span data-i18n="acc.profile.load">Загрузить</span></button>
+            </div>
+          </div>
+          <div class="ac-row ac-profile-actions">
+            <button type="button" id="ac-edit-name" data-i18n-tt="acc.profile.rename"><svg><use href="#i-file-plus"/></svg><span data-i18n="acc.profile.rename">Изменить имя</span></button>
+            <button type="button" id="ac-logout" data-i18n-tt="acc.profile.logout"><svg><use href="#i-logout"/></svg><span data-i18n="acc.profile.logout">Выйти</span></button>
+            <button type="button" id="ac-delete" class="warn" data-i18n-tt="acc.profile.delete"><svg><use href="#i-trash"/></svg><span data-i18n="acc.profile.delete">Удалить аккаунт</span></button>
+          </div>
+          <div class="ac-err" id="ac-profile-msg"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- Окно «Симуляция»: выбор арены, робота и скорости -->
+<div class="win win-sim" id="simulation-panel">
+  <div class="win-header">
+    <h4>Симуляция</h4>
+    <div class="win-controls">
+      <button class="ibtn" id="sim-minimize" data-i18n-tt="tt.minimize"><svg><use href="#i-minus"/></svg></button>
+      <button class="ibtn" id="sim-pin" data-i18n-tt="tt.pin"><svg><use href="#i-pin"/></svg></button>
+      <button class="ibtn" id="sim-close" data-i18n-tt="tt.close"><svg><use href="#i-close"/></svg></button>
+    </div>
+  </div>
+  <div class="win-body">
+    <div class="win-content">
+      <div class="sim-field">
+        <label for="arena-select" data-i18n-tt="title.arena">Арена</label>
+        <select id="arena-select">
+          <option value="line" data-i18n="arena.line">Линия (трасса)</option>
+          <option value="maze" data-i18n="arena.maze">Лабиринт</option>
+          <option value="eight" data-i18n="arena.eight">Восьмёрка (перекрёсток)</option>
+          <option value="kegely" data-i18n="arena.kegely">Кегли (слалом)</option>
+          <option value="sandbox" data-i18n="arena.sandbox">Песочница</option>
+        </select>
+      </div>
+      <div class="sim-field">
+        <label for="robot-select">Активный робот</label>
+        <select id="robot-select" title="Активный робот"></select>
+        <div class="sim-actions">
+          <button id="btn-robot-add" class="ibtn" title="Добавить робота"><svg><use href="#i-plus"/></svg></button>
+          <button id="btn-robot-more" class="ibtn" title="Сохранение и импорт роботов"><svg><use href="#i-dots"/></svg></button>
+          <span class="sim-note">Новый робот или импорт конфигурации</span>
+        </div>
+      </div>
+      <div class="sim-field">
+        <label for="speed-select" data-i18n-tt="tt.speed">Скорость симуляции</label>
+        <select id="speed-select" data-i18n-tt="tt.speed">
+          <option value="0.25">×0.25</option>
+          <option value="0.5">×0.5</option>
+          <option value="1" selected>×1</option>
+          <option value="2">×2</option>
+          <option value="4">×4</option>
+        </select>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Всплывающий редактор кода (унифицированное окно) -->
+<div class="win win-editor" id="editor-float">
+  <div class="win-header">
+    <h4><span data-i18n="editor.title">Скетч</span></h4>
+    <div class="win-controls">
+      <button class="ibtn" id="ef-minimize" data-i18n-tt="tt.minimize"><svg><use href="#i-minus"/></svg></button>
+      <button class="ibtn" id="ef-pin" data-i18n-tt="tt.pin"><svg><use href="#i-pin"/></svg></button>
+      <button class="ibtn" id="ef-close" data-i18n-tt="tt.close"><svg><use href="#i-close"/></svg></button>
+    </div>
+  </div>
+  <div class="win-body">
+    <div class="win-toolbar">
+      <div class="toolbar-group toolbar-buttons">
+        <button class="ibtn" id="btn-new" data-i18n-tt="tt.new" title="Новый скетч"><svg><use href="#i-file-plus"/></svg></button>
+        <button class="ibtn" id="btn-import" data-i18n-tt="tt.import" title="Открыть файл"><svg><use href="#i-folder-open"/></svg></button>
+        <button class="ibtn" id="btn-export" data-i18n-tt="tt.export" title="Сохранить в файл"><svg><use href="#i-download"/></svg></button>
+        <button class="ibtn" id="btn-libs" data-i18n-tt="tt.libs" title="Библиотеки"><svg><use href="#i-library"/></svg></button>
+        <button class="ibtn" id="btn-serial-toggle" data-i18n-tt="tt.serial" title="Serial-монитор"><svg><use href="#i-terminal"/></svg></button>
+        <button class="ibtn" id="btn-examples" data-i18n-tt="tt.examples" title="Примеры скетчей"><svg><use href="#i-code"/></svg></button>
+      </div>
+      <div class="toolbar-group toolbar-extras">
+        <select id="examples-select" title="Примеры">
+          <option value="" data-i18n="examples">Примеры…</option>
+          <option value="line" data-i18n="ex.line">Линия (P-регулятор)</option>
+          <option value="maze" data-i18n="ex.maze">Лабиринт (правая рука)</option>
+          <option value="eight" data-i18n="ex.eight">Восьмёрка (ПД-регулятор)</option>
+          <option value="kegely" data-i18n="ex.kegely">Кегли (до зелёного)</option>
+          <option value="sandbox" data-i18n="ex.sandbox">Песочница (объезд)</option>
+        </select>
+        <span id="compile-status" title="Статус">готов</span>
+        <span id="editor-msg" data-i18n="editor.autosave">Автосохранение включено</span>
+        <input type="file" id="file-input" accept=".ino,.txt" style="display:none">
+      </div>
+    </div>
+    <div class="win-content" id="editor-host"></div>
+  </div>
+  <!-- Resize handles -->
+  <div class="win-resize" id="ef-resize"></div>
+  <div class="win-resize-n"></div>
+  <div class="win-resize-s"></div>
+  <div class="win-resize-e"></div>
+  <div class="win-resize-w"></div>
+  <div class="win-resize-ne"></div>
+  <div class="win-resize-nw"></div>
+  <div class="win-resize-se"></div>
+  <div class="win-resize-sw"></div>
+</div>
+
+<!-- Всплывающий терминал (Serial-монитор) — унифицированное окно -->
+<div class="win win-terminal" id="terminal-float">
+  <div class="win-header">
+    <h4><span data-i18n="serial.title">Serial-монитор</span></h4>
+    <div class="win-controls">
+      <button class="ibtn" id="tf-minimize" data-i18n-tt="tt.minimize"><svg><use href="#i-minus"/></svg></button>
+      <button class="ibtn" id="tf-pin" data-i18n-tt="tt.pin"><svg><use href="#i-pin"/></svg></button>
+      <button class="ibtn" id="tf-close" data-i18n-tt="tt.close"><svg><use href="#i-close"/></svg></button>
+    </div>
+  </div>
+  <div class="win-body">
+    <div class="win-toolbar">
+      <button class="ibtn" id="serial-clear" data-i18n-tt="serial.clear" title="Очистить"><svg><use href="#i-trash"/></svg></button>
+      <label class="chk"><input type="checkbox" id="serial-autoscroll" checked> <span data-i18n="serial.autoscroll">автоскролл</span></label>
+      <span id="serial-note" class="toolbar-spacer"></span>
+      <input type="text" id="serial-input" placeholder="Ввести команду..." class="toolbar-input">
+      <button class="ibtn" id="serial-send" data-i18n-tt="tt.send" title="Отправить"><svg><use href="#i-send"/></svg></button>
+    </div>
+    <div class="win-content" id="serial-log"></div>
+  </div>
+  <!-- Resize handles -->
+  <div class="win-resize" id="tf-resize"></div>
+  <div class="win-resize-n"></div>
+  <div class="win-resize-s"></div>
+  <div class="win-resize-e"></div>
+  <div class="win-resize-w"></div>
+  <div class="win-resize-ne"></div>
+  <div class="win-resize-nw"></div>
+  <div class="win-resize-se"></div>
+  <div class="win-resize-sw"></div>
+</div>
+
+<!-- Редактор робота (builder) — унифицированное окно -->
+<div class="win win-builder" id="builder-panel">
+  <div class="win-header">
+    <h4>Редактор робота</h4>
+    <div class="win-controls">
+      <button class="ibtn" id="bp-minimize" data-i18n-tt="tt.minimize"><svg><use href="#i-minus"/></svg></button>
+      <button class="ibtn" id="bp-pin" data-i18n-tt="tt.pin"><svg><use href="#i-pin"/></svg></button>
+      <button class="ibtn" id="bp-close" data-i18n-tt="tt.close"><svg><use href="#i-close"/></svg></button>
+    </div>
+  </div>
+  <div class="win-body">
+    <div class="win-toolbar">
+      <div class="ap-title" id="bp-title">студия · арена скрыта · робот на стенде</div>
+    </div>
+    <div class="win-content" id="bp-content">
+      <div class="plate-row">
+        <button id="bp-add" class="plate" title="Добавить деталь или устройство"><span class="ic"><svg><use href="#i-plus"/></svg></span><span>Добавить</span></button>
+        <button id="bp-chassis" class="plate" title="Корпус: показать/вернуть основной блок"><span class="ic"><svg><use href="#i-box"/></svg></span><span>Корпус</span></button>
+        <button id="bp-paint" class="plate" title="Кисть по деталям: рисует по выбранной грани"><span class="ic"><svg><use href="#i-brush"/></svg></span><span>Рисовать</span></button>
+        <button id="bp-save" class="plate" title="Сохранить / загрузить конфигурацию"><span class="ic"><svg><use href="#i-save"/></svg></span><span>Сохранить</span></button>
+      </div>
+      <div class="bp-status"></div>
+    </div>
+  </div>
+  <!-- Resize handles -->
+  <div class="win-resize" id="bp-resize"></div>
+  <div class="win-resize-n"></div>
+  <div class="win-resize-s"></div>
+  <div class="win-resize-e"></div>
+  <div class="win-resize-w"></div>
+  <div class="win-resize-ne"></div>
+  <div class="win-resize-nw"></div>
+  <div class="win-resize-se"></div>
+  <div class="win-resize-sw"></div>
+</div>
+
+<!-- Редактор арены — унифицированное окно -->
+<div class="win win-arena" id="arena-panel">
+  <div class="win-header">
+    <h4><span id="ap-title">Редактор арены</span></h4>
+    <div class="win-controls">
+      <button class="ibtn" id="ap-minimize" data-i18n-tt="tt.minimize"><svg><use href="#i-minus"/></svg></button>
+      <button class="ibtn" id="ap-pin" data-i18n-tt="tt.pin"><svg><use href="#i-pin"/></svg></button>
+      <button class="ibtn" id="ap-close" data-i18n-tt="tt.close"><svg><use href="#i-close"/></svg></button>
+    </div>
+  </div>
+  <div class="win-body">
+    <div class="win-toolbar ap-tabs" role="tablist" aria-label="Инструменты редактора арены">
+      <button id="ap-add" class="ap-tab" role="tab" title="Добавить объект"><svg><use href="#i-plus"/></svg><span>Объект</span></button>
+      <button id="ap-paint" class="ap-tab" role="tab" title="Рисовать по полу и объектам"><svg><use href="#i-brush"/></svg><span>Рисование</span></button>
+      <button id="ap-field" class="ap-tab" role="tab" title="Размер и цвета поля, общее освещение"><svg><use href="#i-field"/></svg><span>Поле</span></button>
+      <button id="ap-route" class="ap-tab" role="tab" title="Маршрут и правила"><svg><use href="#i-flag"/></svg><span>Маршрут</span></button>
+      <button id="ap-light" class="ap-tab" role="tab" title="Источники света"><svg><use href="#i-bulb"/></svg><span>Свет</span></button>
+      <button id="ap-surface" class="ap-tab" role="tab" title="Поверхности: трение"><svg><use href="#i-terrain"/></svg><span>Поверхности</span></button>
+      <button id="ap-save" class="ap-tab" role="tab" title="Сохранить всё"><svg><use href="#i-save"/></svg><span>Сохранить</span></button>
+    </div>
+    <div class="win-content ap-content" id="ap-content">
+      <div id="ap-tabs-body" class="ap-tabs-body"></div>
+      <div class="ap-hint" id="ap-count"></div>
+      <input type="file" id="ap-texfile" accept="image/*" style="display:none">
+    </div>
+  </div>
+</div>
+
+<script src="vendor/codemirror/codemirror.min.js"></script>
+<script src="vendor/codemirror/clike.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "cannon-es": "./vendor/cannon-es.js"
+  }
+}
+</script>
+<script>
+// ── Аварийный загрузчик (ПН10). Живёт вне ES-модулей, поэтому исполняется всегда —
+// в том числе когда модули заблокированы (страница открыта как file://) или упали.
+// Без него любой сбой старта выглядит как «кнопки есть, ничего не работает» без объяснений:
+// статичная HTML-разметка отрисовалась, а весь JS (сцена, робот, редактор кода, обработчики)
+// так и не запустился. Здесь: ловим ошибки, ждём сигнал успеха (window.__APP ставится в
+// конце инициализации main.js) и в случае сбоя показываем понятную плашку с действиями.
+(function () {
+  var gone = false; // приложение успешно стартовало — плашка больше не показывается
+  function banner(title, sub) {
+    if (gone) return;
+    var b = document.getElementById('boot-banner');
+    if (!b) {
+      b = document.createElement('div');
+      b.id = 'boot-banner';
+      b.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:9999;'
+        + 'max-width:min(92vw,560px);padding:10px 14px;border-radius:10px;background:#3b1414;'
+        + 'color:#ffd9d9;border:1px solid #a33;font:13px/1.5 system-ui,sans-serif;'
+        + 'box-shadow:0 6px 24px rgba(0,0,0,.35);white-space:pre-line;text-align:center';
+      (document.body || document.documentElement).appendChild(b);
+    }
+    b.textContent = title + (sub ? '\n' + sub : '');
+  }
+  function ok() {
+    gone = true;
+    var b = document.getElementById('boot-banner');
+    if (b) b.remove();
+  }
+  // capture=true — ловим и ошибки исполнения, и неудачную загрузку ресурсов (например,
+  // отказ браузера грузить module-скрипт с file://), которые мимо capture не проходят.
+  window.addEventListener('error', function (e) {
+    if (gone) return;
+    var m = (e && e.message) || '';
+    var t = e && e.target && e.target.tagName;
+    if (t === 'SCRIPT' || t === 'LINK') {
+      m = 'не загрузился ' + t.toLowerCase() + ' ' + ((e.target && (e.target.src || e.target.href)) || '');
+    }
+    banner('Ошибка запуска: ' + (m || 'неизвестная'),
+      'Обнови страницу (Ctrl+F5). Не помогло — перезапусти сервер (py -3 server.py).');
+  }, true);
+  window.addEventListener('unhandledrejection', function (e) {
+    if (gone) return;
+    var r = e && e.reason;
+    banner('Ошибка запуска: ' + (r && (r.stack || r.message) || String(r)),
+      'Обнови страницу (Ctrl+F5). Не помогло — перезапусти сервер (py -3 server.py).');
+  });
+  var tries = 0;
+  var iv = setInterval(function () {
+    if (window.__APP) { ok(); clearInterval(iv); return; }
+    if (++tries > 16) {
+      clearInterval(iv);
+      if (location.protocol === 'file:') {
+        banner('Страница открыта как файл, а не через сервер — браузер блокирует модули.',
+          'Запусти сервер: py -3 server.py — и открой http://localhost:8123');
+      } else {
+        banner('Приложение не стартовало за 8 секунд.',
+          'Обнови страницу (Ctrl+F5). Не помогло — открой сайт заново позже.');
+      }
+    }
+  }, 500);
+})();
+</script>
+<script type="module" src="src/main.js?v=120"></script>
+<script>
+(() => { const defs=document.querySelector('svg defs'); if(!defs)return;
+ const icons={
+  // Минималистичные, чёткие — в стиле Spotify/Material Design 3
+  iMap:'<path d="M4 6l8-4 8 4v12l-8 4-8-4V6zM8 3v15M16 6v12"/>',
+  iTool:'<path d="M12.7 16.3a2 2 0 0 1-2.8 0l-5-5a2 2 0 0 1 0-2.8l10-10a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8zM7 17l-3 3"/>',
+  iChart:'<path d="M3 21h18M7 16v5M12 10v11M17 14v7"/>',
+  iCode:'<path d="M8 4l-4 8 4 8M16 4l4 8-4 8M12 4v16"/>',
+  iEye:'<ellipse cx="12" cy="12" rx="8.5" ry="5.5"/><circle cx="12" cy="12" r="3"/>',
+  iGear:'<circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/>',
+  iUser:'<circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.5-6 8-6s8 2 8 6"/>',
+  iUsers:'<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.5 2.5-5.5 6-5.5s6 2 6 5.5"/>',
+  iHelp:'<circle cx="12" cy="12" r="10"/><path d="M12 9v3M12 15h.01"/>',
+  iFolder:'<path d="M4 8h16l2 2v8H4V8z"/>',
+  iSave:'<path d="M4 4h14l4 4v12H4V4zM9 4v6h6V4M9 18v-7h6v7"/>',
+  iGrad:'<path d="M2 10l10-5 10 5-10 5L2 10zM6 12v4c3 2 7 2 10 0v-4M22 10v6"/>',
+  iPlay:'<path d="M7 5l12 7-12 7V5z"/>',
+  iPause:'<rect x="7" y="5" width="4" height="14" rx="1"/><rect x="13" y="5" width="4" height="14" rx="1"/>',
+  iStop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  iReset:'<path d="M4 12a8 8 0 0 1 2.3-5.7L4 8.6M4 4v4.6h4.6"/>',
+  iClose:'<path d="M6 6l12 12M18 6L6 18"/>',
+  iBox:'<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM12 3v18M4 7.5l8 4.5 8-4.5"/>',
+  iBrush:'<path d="M3 17l4-4 4 4L15 13l3.5 3.5M12 12l-3 3M14 14l-3-3"/><circle cx="8" cy="9" r="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  iField:'<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M7 4v16M11 4v16M15 4v16M3 8h18M3 12h18M3 16h18"/>',
+  iFlag:'<path d="M4 16s2-3 5-3 5 3 5 3V4l-5-3-5 3zM4 16v3M9 13v3M14 10v3"/>',
+  iBulb:'<path d="M12 3a4 4 0 0 0-4 4c0 2.2 1.8 4 4 4s4-1.8 4-4a4 4 0 0 0-4-4zM7 11l1-1v-2a6 6 0 0 1 12 0v2l1 1"/><path d="M9 19l1-3h4l1 3M12 15v-2M12 11v2"/>',
+  iTrash:'<path d="M4 6h16M10 6v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6"/><path d="M19 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><line x1="9" y1="11" x2="9" y2="17"/><line x1="15" y1="11" x2="15" y2="17"/>',
+  iDownload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  iUpload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+  iMinus:'<line x1="5" y1="12" x2="19" y2="12"/>',
+  iCopy:'<rect x="9" y="9" width="12" height="12" rx="2"/><rect x="5" y="5" width="12" height="12" rx="2"/>',
+  iLink:'<path d="M8 11a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4h-4"/><path d="M16 13a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4h4"/>',
+  iImage:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  iCrown:'<path d="M21 16v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3M5 16l2-3 2 3M11 13l2-3 2 3M17 16l2-3 2 3M7 7h10M7 7l2 2M17 7l-2 2M7 11h10"/>',
+  iDots:'<circle cx="12" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/><circle cx="6" cy="12" r="1.5"/>',
+  iPlus:'<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  iEyeOff:'<path d="M3 3l18 18M10.6 6.2A9.4 9.4 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7M6.3 6.8C3.9 8.5 2.5 12 2.5 12s3.5 6 9.5 6a9.8 9.8 0 0 0 3.8-.8M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'
+ };
+ for(const [key,body] of Object.entries(icons)){const id=({iMap:"i-map",iTool:"i-tool",iChart:"i-chart",iCode:"i-code",iEye:"i-eye",iGear:"i-gear",iUser:"i-user",iUsers:"i-users",iHelp:"i-help",iFolder:"i-folder",iSave:"i-save",iGrad:"i-grad",iPlay:"i-play",iPause:"i-pause",iStop:"i-stop",iReset:"i-reset",iClose:"i-close",iBox:"i-box",iBrush:"i-brush",iField:"i-field",iFlag:"i-flag",iBulb:"i-bulb",iTrash:"i-trash",iDownload:"i-download",iUpload:"i-upload",iMinus:"i-minus",iCopy:"i-copy",iLink:"i-link",iImage:"i-image",iCrown:"i-crown",iDots:"i-dots",iPlus:"i-plus",iEyeOff:"i-eye-off"}[key]||key);let s=defs.querySelector('#'+id);if(!s){s=document.createElementNS('http://www.w3.org/2000/svg','symbol');s.id=id;s.setAttribute('viewBox','0 0 24 24');defs.appendChild(s)}s.innerHTML=body;s.querySelectorAll('*').forEach(el=>['fill','stroke','stroke-width','stroke-linecap','stroke-linejoin'].forEach((a,i)=>el.setAttribute(a,['none','currentColor','1.8','round','round'][i])))}
+})();
+</script>
+</body>
+</html>
