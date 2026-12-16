@@ -407,6 +407,8 @@ class BaseArena {
     this._imgData = null;
     this._userCanvas = null; // слой краски пересоздаётся при сборке арены
     this._surfaceCanvas = null; // карта трения поверхностей (0..255 -> friction multiplier)
+    this._surfacePatternCanvas = null; // визуальные процедурные узоры поверхностей
+    this._surfaceTiles = new Map(); // кэш тайлов узоров по значению трения
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -495,6 +497,9 @@ class BaseArena {
         this._surfaceCanvas.height = this._canvasH;
         const ctx = this._surfaceCanvas.getContext('2d');
         ctx.drawImage(img, 0, 0, this._canvasW, this._canvasH);
+        // Н34-5: пересобрать визуальные узоры и показать их на полу
+        this._rebuildSurfacePattern();
+        this._composite();
       };
       img.src = surfaceData;
     }
@@ -846,8 +851,289 @@ class BaseArena {
       const ctx = this._surfaceCanvas.getContext('2d');
       ctx.fillStyle = 'rgb(0,0,0)'; // 0 = default
       ctx.fillRect(0, 0, this._canvasW, this._canvasH);
+      this._surfacePatternCanvas = null;
+      this._surfaceTiles = new Map();
     }
+    if (!this._surfacePatternCanvas) this._ensureSurfacePatternCanvas();
     return this._surfaceCanvas;
+  }
+
+  // ── Н34-5: процедурные узоры поверхностей ──
+  // _surfaceCanvas — данные трения (красный канал 0..255: 0 standard,
+  // 32 ice, 96 wet, 128 sand, 192 carpet, 255 rubber). Визуал живёт в
+  // отдельном прозрачном слое: у каждого типа свой заметный узор. Красный
+  // канал не трогаем, поэтому frictionAt()/сохранение карты не меняются.
+  _surfaceKind(value) {
+    const v = Math.max(0, Math.min(255, value));
+    if (v < 0.1 * 255) return 0;      // стандарт
+    if (v < 0.2 * 255) return 32;     // лёд
+    if (v < 0.4 * 255) return 96;     // мокро (старые записи/смешения)
+    if (v < 0.6 * 255) return 128;    // песок
+    if (v < 0.8 * 255) return 192;    // ковёр
+    return 255;                        // резина
+  }
+
+  // Процедурный тайл узора (128×128, мотивы с обёрткой по краям — стыков нет).
+  _surfaceTile(value) {
+    const key = String(value);
+    if (this._surfaceTiles.has(key)) return this._surfaceTiles.get(key);
+    const S = 128;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const ctx = c.getContext('2d');
+    let seed = 987123 + value * 7919;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    // мотив с обёрткой по краям тайла — без стыков при повторе
+    const wrap = (draw) => {
+      for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+        ctx.save(); ctx.translate(ox, oy); draw(); ctx.restore();
+      }
+    };
+    if (value === 32) {
+      // лёд: холодный тон + полосы-блики + искры
+      ctx.fillStyle = 'rgba(140, 205, 255, .16)'; ctx.fillRect(0, 0, S, S);
+      ctx.strokeStyle = 'rgba(225, 245, 255, .65)'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+      wrap(() => {
+        ctx.beginPath();
+        const y0 = rnd() * S;
+        ctx.moveTo(-4, y0);
+        for (let x = 0; x <= S + 8; x += 8) ctx.lineTo(x, y0 + Math.sin(x / 18) * 5);
+        ctx.stroke();
+      });
+      ctx.fillStyle = 'rgba(255,255,255,.85)';
+      wrap(() => {
+        for (let i = 0; i < 18; i++) {
+          const x = rnd() * S, y = rnd() * S, r = .6 + rnd() * 1.4;
+          ctx.fillRect(x, y, r, r);
+        }
+      });
+    } else if (value === 96) {
+      // мокро: тёмный глянец + волны
+      ctx.fillStyle = 'rgba(70, 95, 120, .22)'; ctx.fillRect(0, 0, S, S);
+      ctx.strokeStyle = 'rgba(190, 225, 255, .35)'; ctx.lineWidth = 2;
+      wrap(() => {
+        ctx.beginPath();
+        const y0 = rnd() * S;
+        ctx.moveTo(-4, y0);
+        for (let x = 0; x <= S + 8; x += 10) ctx.lineTo(x, y0 + Math.sin(x / 14 + 1) * 7);
+        ctx.stroke();
+      });
+    } else if (value === 128) {
+      // песок: тёплый тон + зерно
+      ctx.fillStyle = 'rgba(225, 195, 135, .16)'; ctx.fillRect(0, 0, S, S);
+      ctx.fillStyle = 'rgba(120, 88, 48, .45)';
+      wrap(() => {
+        for (let i = 0; i < 150; i++) {
+          const x = rnd() * S, y = rnd() * S, s = 1 + rnd() * 1.8;
+          ctx.fillRect(x, y, s, s);
+        }
+      });
+      ctx.fillStyle = 'rgba(255, 245, 215, .35)';
+      wrap(() => {
+        for (let i = 0; i < 12; i++) ctx.fillRect(rnd() * S, rnd() * S, 2, 2);
+      });
+    } else if (value === 192) {
+      // ковёр: плотная сетка ворса
+      ctx.fillStyle = 'rgba(200, 180, 210, .14)'; ctx.fillRect(0, 0, S, S);
+      ctx.strokeStyle = 'rgba(105, 85, 125, .38)'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = 0; x <= S; x += 4) { ctx.moveTo(x, 0); ctx.lineTo(x, S); }
+      for (let y = 0; y <= S; y += 4) { ctx.moveTo(0, y); ctx.lineTo(S, y); }
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 255, 255, .18)';
+      ctx.beginPath();
+      for (let x = 2; x < S; x += 8) { ctx.moveTo(x, 0); ctx.lineTo(x, S); }
+      for (let y = 2; y < S; y += 8) { ctx.moveTo(0, y); ctx.lineTo(S, y); }
+      ctx.stroke();
+    } else if (value === 255) {
+      // резина: тёмная шероховатость + сетка/царапины
+      ctx.fillStyle = 'rgba(105, 105, 115, .22)'; ctx.fillRect(0, 0, S, S);
+      ctx.strokeStyle = 'rgba(45, 45, 52, .55)'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = 0; x <= S; x += 8) { ctx.moveTo(x, 0); ctx.lineTo(x, S); }
+      for (let y = 0; y <= S; y += 8) { ctx.moveTo(0, y); ctx.lineTo(S, y); }
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,.20)';
+      wrap(() => {
+        for (let i = 0; i < 40; i++) ctx.fillRect(rnd() * S, rnd() * S, 1.5, 1.5);
+      });
+      ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 1;
+      wrap(() => {
+        for (let i = 0; i < 6; i++) {
+          ctx.beginPath();
+          const x = rnd() * S, y = rnd() * S;
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + 8 + rnd() * 12, y + 4 + rnd() * 8);
+          ctx.stroke();
+        }
+      });
+    } else {
+      // стандарт: почти незаметный шум
+      ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.fillRect(0, 0, S, S);
+      ctx.fillStyle = 'rgba(0,0,0,.035)';
+      wrap(() => {
+        for (let i = 0; i < 60; i++) ctx.fillRect(rnd() * S, rnd() * S, 1, 1);
+      });
+    }
+    this._surfaceTiles.set(key, c);
+    return c;
+  }
+
+  _ensureSurfacePatternCanvas() {
+    if (!this._surfaceCanvas) {
+      this._surfaceCanvas = document.createElement('canvas');
+      this._surfaceCanvas.width = this._canvasW;
+      this._surfaceCanvas.height = this._canvasH;
+      const ctx = this._surfaceCanvas.getContext('2d');
+      ctx.fillStyle = 'rgb(0,0,0)';
+      ctx.fillRect(0, 0, this._canvasW, this._canvasH);
+      this._surfaceTiles = new Map();
+    }
+    if (!this._surfacePatternCanvas) {
+      this._surfacePatternCanvas = document.createElement('canvas');
+      this._surfacePatternCanvas.width = this._canvasW;
+      this._surfacePatternCanvas.height = this._canvasH;
+    }
+    return this._surfacePatternCanvas;
+  }
+
+  // Пересобрать все узоры из текущей карты трения (загрузка/сброс/импорт).
+  _rebuildSurfacePattern() {
+    const c = this._ensureSurfacePatternCanvas();
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    if (!this._surfaceCanvas || !this._surfaceCanvas.width) return;
+    let img;
+    try {
+      img = this._surfaceCanvas.getContext('2d').getImageData(0, 0, this._canvasW, this._canvasH);
+    } catch { return; }
+    const d = img.data;
+    const step = 8;
+    const pats = new Map();
+    for (let y = 0; y < this._canvasH; y += step) {
+      for (let x = 0; x < this._canvasW; x += step) {
+        const px = Math.min(this._canvasW - 1, x + (step >> 1));
+        const py = Math.min(this._canvasH - 1, y + (step >> 1));
+        const value = this._surfaceKind(d[(py * this._canvasW + px) * 4]);
+        if (value === 0) continue;
+        let pat = pats.get(value);
+        if (!pat) {
+          pat = ctx.createPattern(this._surfaceTile(value), 'repeat');
+          pats.set(value, pat);
+        }
+        ctx.save();
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle = pat;
+        ctx.fillRect(x, y, Math.min(step, this._canvasW - x), Math.min(step, this._canvasH - y));
+        ctx.restore();
+      }
+    }
+  }
+
+  // ── Н34-5: рисование трения + узора (пиксели канваса) ──
+  _surfaceShapePath(ctx, tool, x0, y0, x1, y1) {
+    if (tool === 'rect') {
+      ctx.beginPath();
+      ctx.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+    } else if (tool === 'circle') {
+      ctx.beginPath();
+      ctx.arc(x0, y0, Math.max(1, Math.hypot(x1 - x0, y1 - y0)), 0, Math.PI * 2);
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+    }
+  }
+  _surfacePatternCircle(value, x, y, r) {
+    const c = this._ensureSurfacePatternCanvas();
+    const ctx = c.getContext('2d');
+    if (value === 0) {
+      // ластик: убираем узор, значение на карте трения уже 0
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath(); ctx.arc(x, y, Math.max(1, r), 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      return;
+    }
+    const pat = ctx.createPattern(this._surfaceTile(value), 'repeat');
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, Math.max(1, r), 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = pat;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    ctx.restore();
+  }
+  _surfacePatternShape(tool, x0, y0, x1, y1, r, value) {
+    const c = this._ensureSurfacePatternCanvas();
+    const ctx = c.getContext('2d');
+    if (value === 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.lineWidth = Math.max(1, r * 2);
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      this._surfaceShapePath(ctx, tool, x0, y0, x1, y1);
+      if (tool === 'line') ctx.stroke(); else ctx.fill();
+      ctx.restore();
+      return;
+    }
+    const pat = ctx.createPattern(this._surfaceTile(value), 'repeat');
+    ctx.save();
+    if (tool === 'line') {
+      ctx.strokeStyle = pat;
+      ctx.lineWidth = Math.max(1, r * 2);
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      this._surfaceShapePath(ctx, tool, x0, y0, x1, y1);
+      ctx.stroke();
+    } else {
+      this._surfaceShapePath(ctx, tool, x0, y0, x1, y1);
+      ctx.clip();
+      let minX = Math.min(x0, x1), maxX = Math.max(x0, x1);
+      let minY = Math.min(y0, y1), maxY = Math.max(y0, y1);
+      if (tool === 'circle') {
+        const rr = Math.hypot(x1 - x0, y1 - y0);
+        minX -= rr; maxX += rr; minY -= rr; maxY += rr;
+      }
+      ctx.fillStyle = pat;
+      ctx.fillRect(minX, minY, maxX - minX, maxY - minY);
+    }
+    ctx.restore();
+  }
+
+  // Кисть/фигура по карте трения: пишет значение (0..255) и узор.
+  paintSurfaceBrush(x, y, r, value) {
+    const vctx = this._getSurfaceCanvas().getContext('2d');
+    vctx.fillStyle = `rgb(${value},${value},${value})`;
+    vctx.beginPath(); vctx.arc(x, y, Math.max(1, r), 0, Math.PI * 2); vctx.fill();
+    this._surfacePatternCircle(value, x, y, r);
+    this.refreshFloor();
+  }
+  paintSurfaceShape(tool, x0, y0, x1, y1, r, value) {
+    const vctx = this._getSurfaceCanvas().getContext('2d');
+    vctx.fillStyle = `rgb(${value},${value},${value})`;
+    vctx.strokeStyle = vctx.fillStyle;
+    vctx.lineWidth = Math.max(1, r * 2);
+    vctx.lineCap = 'round'; vctx.lineJoin = 'round';
+    this._surfaceShapePath(vctx, tool, x0, y0, x1, y1);
+    if (tool === 'line') vctx.stroke(); else vctx.fill();
+    this._surfacePatternShape(tool, x0, y0, x1, y1, r, value);
+    this.refreshFloor();
+  }
+
+  // Сброс карты трения на стандарт (0) + очистка узоров + обновление пола
+  clearSurfaceMap() {
+    const canvas = this._getSurfaceCanvas();
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgb(0,0,0)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (this._surfacePatternCanvas) {
+      this._surfacePatternCanvas.getContext('2d').clearRect(0, 0, this._surfacePatternCanvas.width, this._surfacePatternCanvas.height);
+    }
+    this.saveSurfaceMap();
+    this.refreshFloor();
+  }
+
+  // Обновить текстуру пола с учётом узоров трения
+  refreshFloor() {
+    if (this._canvas) this._composite();
   }
 
   _addBoxBody(scene, sx, h, sz, x, y, z, color, quatZ = 0, physMat = null) {
@@ -2220,12 +2506,19 @@ class BaseArena {
     return this._userCanvas;
   }
 
-  // Пересобрать основной канвас: база + пользовательский слой
+  // Пересобрать основной канвас: база + пользовательский слой + узоры трения
   _composite() {
     const ctx = this._canvas.getContext('2d');
     ctx.clearRect(0, 0, this._canvasW, this._canvasH);
     this._paintFloor(ctx);
     if (this._userCanvas) ctx.drawImage(this._userCanvas, 0, 0);
+    // Н34-5: заметные процедурные узоры зон трения поверх краски
+    if (this._surfacePatternCanvas) {
+      ctx.save();
+      ctx.globalAlpha = 0.95;
+      ctx.drawImage(this._surfacePatternCanvas, 0, 0);
+      ctx.restore();
+    }
     this.flushFloor();
   }
 

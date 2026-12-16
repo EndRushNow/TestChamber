@@ -106,6 +106,159 @@ const LAMP_ICON = `<svg viewBox="0 0 40 34" xmlns="http://www.w3.org/2000/svg" a
   <circle cx="20" cy="24.5" r="7.5" fill="none" stroke="#fff2d0" stroke-opacity=".45" stroke-width="1.2"/>
 </svg>`;
 
+// ── 3D-миниатюры чипов «Объекты» ──
+// makePropThumbnails() рисует каждый тип в офскрин-рендерере 96×96
+// (изометрия + свет), заменяет плоские SVG-иконки на PNG и после генерации
+// обязательно вызывает renderer.dispose(). Если WebGL недоступен — оставляет
+// плоские иконки-фолбэк.
+const THUMB_SIZE = 96;
+const LAMP_THUMB = { label: 'Лампа', shape: 'lamp', color: 0xfff2d0 };
+
+function disposeThumbObject(obj) {
+  obj.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) {
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      ms.forEach((m) => m.dispose());
+    }
+  });
+}
+
+function buildThumbObject(t) {
+  if (t.shape === 'lamp') {
+    const g = new THREE.Group();
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.03, 0.045, 0.5, 12),
+      new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.6, metalness: 0.2 })
+    );
+    pole.position.y = 0.25;
+    const shade = new THREE.Mesh(
+      new THREE.SphereGeometry(0.13, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.4, metalness: 0.4, side: THREE.DoubleSide })
+    );
+    shade.rotation.x = Math.PI;
+    shade.position.y = 0.5;
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfff2d0 })
+    );
+    bulb.position.y = 0.44;
+    g.add(pole, shade, bulb);
+    return g;
+  }
+  let geo;
+  if (t.shape === 'ball') geo = new THREE.SphereGeometry(t.r, 24, 16);
+  else if (t.shape === 'cyl') geo = new THREE.CylinderGeometry(t.r, t.r, t.hgt, 24);
+  else if (t.shape === 'cone') geo = new THREE.CylinderGeometry(0, t.r, t.hgt, 24);
+  else if (t.shape === 'wedge') geo = makeWedgeGeometry(t.sx, t.h, t.sz);
+  else geo = new THREE.BoxGeometry(t.sx, t.h, t.sz);
+  const mat = new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.55, metalness: 0.08 });
+  return new THREE.Mesh(geo, mat);
+}
+
+// root — контейнер с .type-chip (по умолчанию #ap-addpop). Возвращает true,
+// если хотя бы один чип обновлён. Рендерер создаётся один раз на все чипы и
+// гарантированно dispose-ится в finally.
+export function makePropThumbnails(root) {
+  const host = root || document.getElementById('ap-addpop');
+  if (!host) return false;
+  const chips = Array.from(host.querySelectorAll('.type-chip'));
+  if (!chips.length) return false;
+  const pending = [];
+  for (const chip of chips) {
+    if (chip.dataset.thumbDone === '1') continue;
+    const tk = chip.dataset.t;
+    const t = tk === LIGHT_STAMP_KEY ? LAMP_THUMB : (PROP_TYPES[tk] || null);
+    if (!t) continue;
+    pending.push({ chip, tk, t });
+  }
+  if (!pending.length) return false;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = THUMB_SIZE;
+  canvas.height = THUMB_SIZE;
+  let renderer = null;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas, antialias: true, alpha: true, preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(THUMB_SIZE, THUMB_SIZE, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+    // без scene.background — прозрачный чип, фон даёт карточка
+    const camera = new THREE.OrthographicCamera(-1.3, 1.3, 1.3, -1.3, 0.1, 20);
+    const dir = new THREE.Vector3(1, 1.15, 1).normalize();
+    camera.position.copy(dir).multiplyScalar(6);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x4a5058, 1.5));
+    const key = new THREE.DirectionalLight(0xfff2df, 2.4);
+    key.position.set(3, 5, 2);
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0xa9c6ff, 1.1);
+    fill.position.set(-3, 1, -3);
+    scene.add(fill);
+    const rim = new THREE.DirectionalLight(0xffffff, 0.6);
+    rim.position.set(0, -2, 4);
+    scene.add(rim);
+
+    for (const { chip, t } of pending) {
+      const obj = buildThumbObject(t);
+      obj.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(obj);
+      const size = box.getSize(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      obj.scale.setScalar(1.15 / maxDim);
+      obj.updateMatrixWorld(true);
+      box.setFromObject(obj);
+      const c2 = box.getCenter(new THREE.Vector3());
+      obj.position.x -= c2.x;
+      obj.position.z -= c2.z;
+      obj.position.y -= c2.y; // центр габарита в центре чипа
+      obj.updateMatrixWorld(true);
+      scene.add(obj);
+      renderer.render(scene, camera);
+      const url = canvas.toDataURL('image/png');
+      const holder = chip.querySelector('.chip-thumb');
+      if (holder) {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = t.label;
+        img.className = 'chip-thumb-img';
+        holder.replaceChildren(img);
+      }
+      scene.remove(obj);
+      disposeThumbObject(obj);
+      chip.dataset.thumbDone = '1';
+    }
+    return true;
+  } catch (err) {
+    // WebGL/контекст недоступен — плоские SVG-иконки остаются фолбэком.
+    // Чипы, где PNG уже успел сгенерироваться, не трогаем.
+    for (const { chip, tk, t } of pending) {
+      const holder = chip.querySelector('.chip-thumb');
+      if (holder && !holder.querySelector('img')) {
+        const html = tk === LIGHT_STAMP_KEY
+          ? LAMP_ICON
+          : typeIcon(tk, '#' + (t.color >>> 0).toString(16).padStart(6, '0'));
+        holder.innerHTML = html;
+      }
+      chip.dataset.thumbDone = '1';
+    }
+    return false;
+  } finally {
+    if (renderer) {
+      renderer.dispose();
+      if (renderer.forceContextLoss) { try { renderer.forceContextLoss(); } catch { /* ignore */ } }
+    }
+  }
+}
+
 // «Круглые» формы: габарит по полу — радиус, а не sx/sz
 const isRound = (s) => s === 'ball' || s === 'cyl' || s === 'cone';
 
@@ -136,14 +289,15 @@ export function createArenaEditor({ app }) {
     <div class="ap-sec">Добавить объект</div>
     <div class="chip-grid" style="grid-template-columns:repeat(3,1fr)">
       ${Object.entries(PROP_TYPES).map(([k, t]) =>
-        `<button class="chip type-chip" data-t="${k}" title="${t.label}">${typeIcon(k, '#' + t.color.toString(16).padStart(6, '0'))}<span>${t.label}</span></button>`).join('')}
+        `<button class="chip type-chip" data-t="${k}" title="${t.label}"><span class="chip-thumb"></span><span>${t.label}</span></button>`).join('')}
     </div>
     <div class="ap-sec" style="margin-top:8px">Источник света</div>
     <div class="chip-grid" style="grid-template-columns:1fr">
-      <button class="chip type-chip" data-t="lamp" title="Лампа: клик — штамп (много штук), перетаскивание — поставить одну">${LAMP_ICON}<span>Лампа</span></button>
+      <button class="chip type-chip" data-t="lamp" title="Лампа: клик — штамп (много штук), перетаскивание — поставить одну"><span class="chip-thumb"></span><span>Лампа</span></button>
     </div>
   `;
   tabsBody.appendChild(addPop);
+  makePropThumbnails(addPop);
 
   const paintPop = document.createElement('div');
   paintPop.id = 'ap-paintpop';
@@ -220,6 +374,9 @@ export function createArenaEditor({ app }) {
     <div class="num-row"><span class="lb">Стены (борта)</span><input type="color" id="ap-cwall" title="Цвет бортов по периметру"></div>
     <div class="num-row"><span class="lb">Задний план</span><input type="color" id="ap-cbg" title="Цвет фона сцены и тумана"></div>
     <div class="ap-row"><button id="ap-creset" title="Вернуть цвета по умолчанию">${bi('reset')} Сбросить цвета</button></div>
+    <div class="ap-sec">Трение (поверхности)</div>
+    <div class="ap-row"><button id="ap-surf-reset" title="Сбросить карту трения на стандарт (0.4) и обновить узоры на полу">${bi('reset')} Сброс трения</button></div>
+    <div class="ap-hint">Лёд, песок, ковёр и резина имеют свои процедурные узоры на полу. Сброс убирает все зоны трения.</div>
     <div class="ap-sec">Общее освещение</div>
     <label class="ap-lbl">Яркость
       <input type="range" id="ap-gen-bright" min="0" max="4" step="0.05" value="2.2" title="Общая яркость освещения">
@@ -387,6 +544,7 @@ export function createArenaEditor({ app }) {
     fieldSize: $ap(fieldPop, 'ap-fieldsize'),
     cfloor: $ap(fieldPop, 'ap-cfloor'), cwall: $ap(fieldPop, 'ap-cwall'), cbg: $ap(fieldPop, 'ap-cbg'),
     creset: $ap(fieldPop, 'ap-creset'),
+    surfReset: $ap(fieldPop, 'ap-surf-reset'),
     clearpaint: $ap(fieldPop, 'ap-clearpaint'), clearprops: $ap(fieldPop, 'ap-clearprops'),
     rrst: $ap(routePop, 'ap-rrst'),
     rcpadd: $ap(routePop, 'ap-rcpadd'), rcpdel: $ap(routePop, 'ap-rcpdel'),
@@ -916,7 +1074,7 @@ export function createArenaEditor({ app }) {
   }
 
   function addPropOfType(typeKey, pos, quiet) {
-    if (!app.arena) return;
+    if (!app.arena) return null;
     const t = PROP_TYPES[typeKey] || PROP_TYPES.crate;
     const a = app.arena;
     const base = typeof a.baseProps === 'function' ? a.baseProps() : [];
@@ -958,7 +1116,7 @@ export function createArenaEditor({ app }) {
         handles.pop();
         a.updateHolePhysics();
         status2('мешает сосед — место занято');
-        return;
+        return null;
       }
     }
     // Н26-1: объект, брошенный из палитры/штампа ВНУТРЬ дырки, должен сразу
@@ -970,13 +1128,39 @@ export function createArenaEditor({ app }) {
       // показывает активный штамп
       save();
       updCount();
-      return;
+      return nh;
     }
     closePop();
     setSelect(handles.length - 1);
     save();
     updCount();
     status2(t.label + ' добавлен');
+    return nh;
+  }
+
+  // ── Н34-6: штамп-режим забирает ЛКМ в ЛЮБОМ месте сцены ──
+  // Клик по существующему объекту не выделяет и не тащит его, а ставит копию.
+  // Если точка под курсором занята боксом, пробуем ближайшие свободные точки —
+  // штамп «всегда» ставит объект (арена заполнена — только сообщение).
+  function stampPropAt(x, z) {
+    if (!app.arena || !stampMode) return null;
+    const t = PROP_TYPES[stampMode];
+    if (!t) return null;
+    const ext = isRound(t.shape) ? t.r : Math.max(t.sx || 0, t.sz || 0) / 2;
+    const pts = [[x, z]];
+    for (const r of [0.3, 0.6, 0.9, 1.2]) {
+      for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, r], [r, -r], [-r, -r]]) {
+        pts.push([x + dx, z + dz]);
+      }
+    }
+    for (const [px, pz] of pts) {
+      const cx = Math.max(-app.arena.sizeW / 2 + ext, Math.min(app.arena.sizeW / 2 - ext, px));
+      const cz = Math.max(-app.arena.sizeD / 2 + ext, Math.min(app.arena.sizeD / 2 - ext, pz));
+      const nh = addPropOfType(stampMode, { x: cx, z: cz }, true);
+      if (nh) return nh;
+    }
+    status2('некуда поставить копию — арена заполнена');
+    return null;
   }
 
   // ── Н32-4: источник света — тот же принцип, что у объектов: перетаскивание
@@ -3029,7 +3213,7 @@ export function createArenaEditor({ app }) {
   let surfaceBrushSize = 200; // мм
   let surfacePaintTool = 'brush'; // brush | rect | circle | line | eraser
   let surfaceShapeStart = null;   // пиксельная точка начала фигуры на канвасе поверхности
-  let surfaceSnap = null;         // снимок канваса для предпросмотра фигуры
+  let surfaceSnap = null;         // снимок карты трения + узоров для предпросмотра фигуры
 
   function initSurfaceEditor() {
     const a = app.arena;
@@ -3069,12 +3253,13 @@ export function createArenaEditor({ app }) {
   el.surfClear.addEventListener('click', () => {
     const a = app.arena;
     if (!a) return;
-    // Сбросить карту трения на default (0)
-    const canvas = a._getSurfaceCanvas();
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'rgb(0,0,0)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    a.clearSurfaceMap();
     status2('карта трения сброшена');
+  });
+  el.surfReset.addEventListener('click', () => {
+    if (!app.arena) return;
+    app.arena.clearSurfaceMap();
+    status2('трение сброшено на стандарт');
   });
 
   // ── Общее освещение поля: только яркость и цвет ──
@@ -3329,6 +3514,18 @@ export function createArenaEditor({ app }) {
     // Н13-1: копия {x,z} — hitPoint общий и перезаписывается каждым raycast'ом
     const fp = floorPoint(e);
     lastMouse = fp ? { x: fp.x, z: fp.z } : null; // Н9-3: точка курсора — для Ctrl+V и призрака
+    // Н34-6: при активном штампе ЛКМ в любом месте сцены ставит копию и НЕ
+    // выделяет/не тащит существующие объекты. Даже если курсор над боксом,
+    // штамп ставит копию (возможно, на опору/рядом), а обычный выбор и драг
+    // не запускаются. Выход — повторный клик по чипу или Esc (см. setStamp).
+    if (stampMode) {
+      if (stampMode === LIGHT_STAMP_KEY) {
+        if (lastMouse) addLightAt(lastMouse.x, lastMouse.z, { quiet: true });
+        return;
+      }
+      if (lastMouse) stampPropAt(lastMouse.x, lastMouse.z);
+      return;
+    }
     if (routeMode) {
       const p = floorPoint(e);
       if (!p) return;
@@ -3364,12 +3561,6 @@ export function createArenaEditor({ app }) {
           openLightWin(app.arena.lights.length - 1); // сразу открыть окно настройки
         }
       }
-      return;
-    }
-    // Н32-4: штамп лампы приоритетнее перетаскивания существующих ламп —
-    // клик по полю ставит новый источник, а не открывает его настройки.
-    if (stampMode === LIGHT_STAMP_KEY) {
-      if (pickLamp(e) < 0 && pickProp(e) < 0 && lastMouse) addLightAt(lastMouse.x, lastMouse.z, { quiet: true });
       return;
     }
     // Н32-1: лампы — клик открывает окно настроек, драг двигает лампу.
@@ -3480,12 +3671,8 @@ export function createArenaEditor({ app }) {
       }
       return;
     }
-    // Н9-4: штамп — ЛКМ по свободному полу ставит копию и ждёт следующую;
-    // клик по объекту проваливается в обычный выбор/редактирование.
-    if (stampMode && pickProp(e) < 0) {
-      if (lastMouse) addPropOfType(stampMode, { x: lastMouse.x, z: lastMouse.z }, true);
-      return;
-    }
+    // (штамп-логика теперь в начале onDown — см. блок «Н34-6»: клик в любом
+    // месте сцены ставит копию и не проваливается в выбор/драг)
     // Н12-4 + Н14-2: призрачная вставка — ЛКМ в любом месте ставит копию.
     // Раньше клик, задевший любой объект, «проваливался» в выбор: казалось,
     // что копирование срабатывает через раз. ПКМ/Esc завершают режим.
@@ -3763,37 +3950,35 @@ export function createArenaEditor({ app }) {
     }
   }
   function surfaceSnapCanvas() {
-    const c = app.arena._getSurfaceCanvas();
-    const s = document.createElement('canvas');
-    s.width = c.width; s.height = c.height;
-    s.getContext('2d').drawImage(c, 0, 0);
-    return s;
+    const a = app.arena;
+    const c = a._getSurfaceCanvas();
+    const value = document.createElement('canvas');
+    value.width = c.width; value.height = c.height;
+    value.getContext('2d').drawImage(c, 0, 0);
+    // снимок и визуальных узоров — иначе откат превью стерел бы паттерны
+    const pattern = a._ensureSurfacePatternCanvas();
+    const pat = document.createElement('canvas');
+    pat.width = pattern.width; pat.height = pattern.height;
+    pat.getContext('2d').drawImage(pattern, 0, 0);
+    return { value, pattern: pat };
   }
   function surfaceRestoreSnap() {
-    const c = app.arena._getSurfaceCanvas();
+    if (!surfaceSnap) return;
+    const a = app.arena;
+    const c = a._getSurfaceCanvas();
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, c.width, c.height);
-    if (surfaceSnap) ctx.drawImage(surfaceSnap, 0, 0);
+    ctx.drawImage(surfaceSnap.value, 0, 0);
+    const p = a._ensureSurfacePatternCanvas();
+    const pctx = p.getContext('2d');
+    pctx.clearRect(0, 0, p.width, p.height);
+    pctx.drawImage(surfaceSnap.pattern, 0, 0);
   }
   function surfaceDrawShape(x0, y0, x1, y1, r) {
-    const ctx = app.arena._getSurfaceCanvas().getContext('2d');
-    const val = surfaceVal();
-    ctx.fillStyle = `rgb(${val},${val},${val})`;
-    ctx.strokeStyle = `rgb(${val},${val},${val})`;
-    ctx.lineWidth = Math.max(1, r * 2);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    const tool = surfacePaintTool;
-    ctx.beginPath();
-    if (tool === 'rect') {
-      ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
-    } else if (tool === 'circle') {
-      const rr = Math.hypot(x1 - x0, y1 - y0);
-      ctx.arc(x0, y0, Math.max(1, rr), 0, Math.PI * 2);
-      ctx.fill();
-    } else if (tool === 'line') {
-      ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-    }
+    const a = app.arena;
+    if (!a) return;
+    // трение + её процедурный узор одной операцией
+    a.paintSurfaceShape(surfacePaintTool, x0, y0, x1, y1, r, surfaceVal());
   }
   function surfaceShapePoint(e) {
     const p = floorPoint(e);
@@ -3813,12 +3998,7 @@ export function createArenaEditor({ app }) {
     const p = floorPoint(e);
     if (!p) return;
     const q = surfaceXY(p);
-    const ctx = q.canvas.getContext('2d');
-    const val = surfaceVal();
-    ctx.fillStyle = `rgb(${val},${val},${val})`;
-    ctx.beginPath();
-    ctx.arc(q.x, q.y, q.r, 0, Math.PI * 2);
-    ctx.fill();
+    a.paintSurfaceBrush(q.x, q.y, q.r, surfaceVal());
   }
 
   function drawShapePreview(x, z) {
@@ -4094,7 +4274,11 @@ export function createArenaEditor({ app }) {
   // или по объекту — жест наш (main.js выстраивает цепочку guard'ов редакторов).
   // Alt+клик по объекту — тоже наш: это жест «тащить копию» (Н8-3).
   function guard(e) {
-    return openFlag && e.button === 0
+    if (!openFlag) return false;
+    // Н34-6: штамп/вставка забирают ЛКМ в любом месте сцены (в т.ч. пустой
+    // пол), иначе орбита/другой редактор перехватил бы жест (пути touch/RMB).
+    if (e.button === 0 && (stampMode || pasteMode)) return true;
+    return e.button === 0
       && (routeMode || lampGesture(e) || paintOn || (selected >= 0 && gizmo.hitTest(e))
         || sizeHit(e) || pickProp(e) >= 0);
   }
