@@ -1,7 +1,6 @@
 // Настройки: тема (тёмная/светлая), язык (RU/EN), реализм (шумы датчиков,
 // проскальзывание моторов), показ панели судейства. Всё сохраняется в localStorage.
 import { applyI18n, setLang, getLang, t } from './i18n.js';
-import { hideAnimated, showAnimated } from './anim.js';
 
 const LS = {
   theme: 'roboarena3d.theme',
@@ -19,7 +18,6 @@ function lsSet(key, val) {
 }
 
 export function installSettings({ app }) {
-  const ovl = document.getElementById('settings-overlay');
   const themeSel = document.getElementById('set-theme');
   const langSel = document.getElementById('set-lang');
   const noiseSel = document.getElementById('set-noise');
@@ -129,12 +127,6 @@ export function installSettings({ app }) {
   if (teleWin && teleBtn) {
     if (lsGet(LS.telemetry, '0') === '1' && teleWin.isOpen()) teleWin.close();
     teleBtn.addEventListener('click', () => teleWin.toggle());
-  }
-
-  // ── Оверлей ──
-  document.getElementById('btn-settings').addEventListener('click', () => ovl.classList.add('open'));
-  for (const btn of ovl.querySelectorAll('[data-close]')) {
-    btn.addEventListener('click', () => hideAnimated(ovl));
   }
 
   // применить словарь к текущей разметке (первичный запуск)

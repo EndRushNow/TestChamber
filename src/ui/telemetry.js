@@ -225,7 +225,10 @@ export function createTelemetry({ app }) {
   const pop = document.createElement('div');
   pop.id = 'tele-chpop';
   pop.style.display = 'none';
-  box.appendChild(pop);
+  // Поповер — в body, а не внутри окна: у .win есть overflow:hidden и
+  // contain:paint, иначе он обрезается за пределами окна (и уходит за экран,
+  // когда окно у самого верха). Позицию считаем в координатах вьюпорта.
+  document.body.appendChild(pop);
   function renderPop() {
     pop.innerHTML =
       `<div class="pop-header" style="display:flex;align-items:center;justify-content:space-between;padding:4px 8px 8px;margin:-8px -11px 8px;border-bottom:1px solid var(--line);cursor:move;user-select:none;border-radius:11px 11px 0 0;background:rgba(0,0,0,.12);">
@@ -288,8 +291,29 @@ export function createTelemetry({ app }) {
   rebuild();
 
   // ── Попover выбора каналов ──
+  // Позиционируем в координатах вьюпорта: под гаечкой, а если места нет —
+  // над ней; всегда в границах окна браузера.
+  function positionPop() {
+    if (pop.style.display === 'none') return;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const gap = 8, margin = 8;
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    if (!pw || !ph) return;
+    const br = cfgBtn.getBoundingClientRect();
+    let x = br.right - pw;          // правый краем по гаечке
+    let y = br.bottom + gap;        // сначала под гаечкой
+    if (y + ph > vh - margin) y = br.top - ph - gap; // иначе над ней
+    x = Math.max(margin, Math.min(x, vw - pw - margin));
+    y = Math.max(margin, Math.min(y, vh - ph - margin));
+    pop.style.left = `${Math.round(x)}px`;
+    pop.style.top = `${Math.round(y)}px`;
+  }
+
   function setPop(open) {
-    if (open) showAnimated(pop); else hideAnimated(pop);
+    if (open) {
+      showAnimated(pop);
+      positionPop();
+    } else hideAnimated(pop);
     cfgBtn.classList.toggle('active', open);
   }
   cfgBtn.addEventListener('click', (e) => {
@@ -307,13 +331,22 @@ export function createTelemetry({ app }) {
     saveChannels();
     draw(); // мгновенный отклик, не дожидаясь следующего сэмпла
   });
-  // закрытие: клик мимо поповера / Esc / скрытие самой панели
+  // закрытие: клик мимо поповера / Esc / сворачивание-закрытие окна
   document.addEventListener('pointerdown', (e) => {
     if (pop.style.display !== 'none' && !pop.contains(e.target) && !cfgBtn.contains(e.target)) setPop(false);
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && pop.style.display !== 'none') setPop(false);
   });
+  // при ресайзе окна браузера поповер должен пересидить рядом с гаечкой
+  window.addEventListener('resize', positionPop);
+  // если окно сворачивают/закрывают/разворачивают на весь экран — поповер не ждём
+  new MutationObserver(() => {
+    if (!box.classList.contains('open') || box.classList.contains('minimized') ||
+        box.classList.contains('closing') || box.classList.contains('maximized')) {
+      if (pop.style.display !== 'none') setPop(false);
+    }
+  }).observe(box, { attributes: true, attributeFilter: ['class'] });
 
   function visible() { return box.style.display !== 'none'; }
 

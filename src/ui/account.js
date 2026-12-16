@@ -1,6 +1,6 @@
-// Интерфейс аккаунта: чип в тулбаре + оверлей «вход / регистрация / профиль».
+// Интерфейс аккаунта: чип в тулбаре + окно «вход / регистрация / профиль».
 // Вся модель данных — в src/account/accounts.js (localStorage, без сервера).
-// Разметка оверлея статична в index.html (data-i18n), здесь — поведение и
+// Разметка окна статична в index.html (data-i18n), здесь — поведение и
 // динамические части (профиль, список участников, сообщения).
 import {
   register, login, logout, currentUser, renameUser, deleteAccount,
@@ -8,14 +8,13 @@ import {
   initials,
 } from '../account/accounts.js';
 import { t, getLang } from './i18n.js';
-import { hideAnimated } from './anim.js';
 
 const $ = (id) => document.getElementById(id);
 
 export function installAccount({ app }) {
-  const overlay = $('account-overlay');
+  const rootEl = $('account-overlay');
   const chip = $('btn-account');
-  if (!overlay || !chip) return { refresh() {} }; // разметка не подключена — тихо выходим
+  if (!rootEl || !chip) return { refresh() {} }; // разметка не подключена — тихо выходим
 
   const el = {
     avatar: $('ac-avatar'), name: $('ac-name'), role: $('ac-role'),
@@ -72,14 +71,19 @@ export function installAccount({ app }) {
     }
   }
 
-  // ── Открытие/закрытие оверлея ──
+  // ── Открытие/закрытие окна аккаунта ──
+  // Видимость, раскладку и анимации управляет Win; здесь только рендер содержимого.
+  function accountWin() { return app.windows && app.windows.account; }
   function open() {
-    overlay.classList.add('open');
-    overlay.style.display = '';
-    if (currentUser()) showProfile();
-    else showAuth('login');
+    const w = accountWin();
+    if (!w) return;
+    if (currentUser()) showProfile(); else showAuth('login');
+    if (!w.isOpen()) w.open();
   }
-  function close() { hideAnimated(overlay); }
+  function close() {
+    const w = accountWin();
+    if (w) w.close();
+  }
 
   function showAuth(tab) {
     el.profile.style.display = 'none';
@@ -289,11 +293,11 @@ export function installAccount({ app }) {
   }
 
   // ── Обработчики ──
-  chip.addEventListener('click', open);
-  for (const b of overlay.querySelectorAll('[data-close="account-overlay"]')) {
-    b.addEventListener('click', close);
-  }
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  // Чип переключает окно: открывает, закрывает или разворачивает свёрнутое.
+  chip.addEventListener('click', () => {
+    const w = accountWin();
+    if (w) w.toggle();
+  });
 
   el.tabLogin.addEventListener('click', () => setTab('login'));
   el.tabReg.addEventListener('click', () => setTab('register'));
@@ -380,7 +384,11 @@ export function installAccount({ app }) {
   refreshChip();
 
   return {
-    refresh() { refreshChip(); if (overlay.classList.contains('open') && currentUser()) showProfile(); },
+    refresh() {
+      refreshChip();
+      const w = accountWin();
+      if (w && w.isOpen() && currentUser()) showProfile();
+    },
     open, close,
     currentUser,
   };

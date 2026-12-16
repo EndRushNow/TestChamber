@@ -1,0 +1,16 @@
+{
+  "$schema": "https://opencode.ai",
+  "agent": {
+    "plan": {
+      "model": "deepseek/deepseek-v4-pro",
+      "tools": {
+        "write": false,
+        "edit": false,
+        "bash": false
+      }
+    },
+    "build": {
+      "model": "kilo/kilo-auto/free"
+    }
+  }
+}

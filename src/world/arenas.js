@@ -296,6 +296,47 @@ export function clearSurface(name) {
   try { localStorage.removeItem('roboarena3d.surface.' + name); } catch { /* пусто */ }
 }
 
+// Масса по умолчанию для формы (кг). Если у пропа задана своя — она важнее.
+function defaultPropMass(shape) {
+  if (shape === 'ball') return 0.08;
+  if (shape === 'cyl') return 0.2;
+  if (shape === 'cone' || shape === 'wedge') return 0.12;
+  return 0.15; // box
+}
+
+// Масса, которую реально держит тело: у закреплённого/вырезания 0,
+// у остальных — собственная (p.mass, заданная в окне редактирования).
+function propBodyMass(p) {
+  return p.pinned || p.hole ? 0 : (Number.isFinite(p.mass) ? p.mass : defaultPropMass(p.shape));
+}
+
+// ── Фильтры коллизий пропов ──
+// Обычные пропы/стены — группа 1, маска без бита 8 (они не «видят» ignoreCollide-
+// пропы). Пол — группа 1, маска -1 (видит всех и видится всем). Робот — группа 2
+// (robot.js), его маска -1, но у ignoreCollide-пропа маска 1, поэтому с группой 2
+// он не пересекается. ignoreCollide = «не трогать робота и другие объекты, но
+// остаться на полу»: тело получает группу 8 и маску 1.
+const PROP_GROUP = 1;
+const IGNORE_GROUP = 8;
+// Обычное тело не должно знать о «невидимых» для него ignoreCollide-пропа:
+// маска без бита 8. Пол/робот остаются доступны (у пола маска -1).
+const NORMAL_PROP_MASK = ~IGNORE_GROUP;
+
+function propCollisionFilters(p) {
+  if (p.hole) return { group: PROP_GROUP, mask: 0 };
+  // «Ignore» (полный ignore) сильнее «ignoreCollide»: если заданы оба —
+  // объект пролетает сквозь всё, включая пол.
+  if (p.ignore) return { group: PROP_GROUP, mask: 0 };
+  if (p.ignoreCollide) return { group: IGNORE_GROUP, mask: PROP_GROUP };
+  return { group: PROP_GROUP, mask: NORMAL_PROP_MASK };
+}
+
+function applyPropCollisionFilters(body, p) {
+  const f = propCollisionFilters(p);
+  body.collisionFilterGroup = f.group;
+  body.collisionFilterMask = f.mask;
+}
+
 // hex-число → CSS-строка '#rrggbb' (для заливки канваса пола)
 export function hexCss(n) { return '#' + ((n >>> 0) & 0xffffff).toString(16).padStart(6, '0'); }
 
@@ -387,6 +428,11 @@ class BaseArena {
     const floorBody = new CANNON.Body({ mass: 0, material: this.groundMat });
     floorBody.addShape(new CANNON.Box(new CANNON.Vec3(this.sizeW / 2 + 0.5, 0.05, this.sizeD / 2 + 0.5)));
     floorBody.position.set(0, -0.05, 0);
+    // Пол — обычная группа 1 с полной маской: это единственная поверхность,
+    // с которой может сталкиваться ignoreCollide-проп (у его тела маска 1,
+    // у пола -1, поэтому пересечение есть).
+    floorBody.collisionFilterGroup = PROP_GROUP;
+    floorBody.collisionFilterMask = -1;
     world.addBody(floorBody);
     this._static.push(floorBody);
 
@@ -419,6 +465,9 @@ class BaseArena {
       const body = new CANNON.Body({ mass: 0, material: this.wallPhysMat });
       body.addShape(new CANNON.Box(new CANNON.Vec3(w.sx / 2, H / 2, w.sz / 2)));
       body.position.set(w.x, H / 2, w.z);
+      // Борт — обычная статика, но без бита 8: ignoreCollide-проп мимо него
+      body.collisionFilterGroup = PROP_GROUP;
+      body.collisionFilterMask = NORMAL_PROP_MASK;
       world.addBody(body);
       this._static.push(body);
       // Н25-2: физика борта тоже режется дырками (раньше проём был только визуальным)
@@ -790,6 +839,11 @@ class BaseArena {
     body.addShape(new CANNON.Box(new CANNON.Vec3(sx / 2, h / 2, sz / 2)));
     body.position.set(x, y, z);
     if (quatZ) body.quaternion.setFromEuler(0, 0, quatZ);
+    // Статичные стены/борта — обычная группа 1, но без бита 8 в маске:
+    // ignoreCollide-проп с ними не сталкивается (пол маской -1, поэтому с ним
+    // сталкивается).
+    body.collisionFilterGroup = PROP_GROUP;
+    body.collisionFilterMask = NORMAL_PROP_MASK;
     this._world.addBody(body);
     this._static.push(body);
     // Н25-2: физика статичных стен (лабиринты и пр.) тоже режется дырками
@@ -865,8 +919,14 @@ class BaseArena {
   // сталкивается, а в пересекаемых боксах вырезает проём (см. updateHolePhysics).
   // group — id постоянной группы (Н10-2): редактор скрепляет объекты кнопкой
   // «Объединить», клик по члену выделяет всю группу; поле переживает resizeProp.
-  addProp({ shape = 'box', x = 0, z = 0, sx = 0.1, sz = 0.1, h = 0.1, r = 0.05, hgt = 0.1, color = 0x9aa2b1, wall = false, pinned = true, rotX = 0, rotY = 0, rotZ = 0, elev = 0, hole = false, group = undefined, tex = null, manualElev = false }) {
-    let geo, cshape, half, mass;
+  // mass — масса в кг (по умолчанию по форме); у закреплённого/вырезания тело
+  // всё равно mass 0, а значение хранится для будущего unpin/пересборки.
+  // ignoreCollide — «только пол»: не сталкивается с роботом и другими пропами,
+  // но остаётся на полу (фильтры групп/масок, см. propCollisionFilters).
+  addProp({ shape = 'box', x = 0, z = 0, sx = 0.1, sz = 0.1, h = 0.1, r = 0.05, hgt = 0.1, color = 0x9aa2b1, wall = false, pinned = true, rotX = 0, rotY = 0, rotZ = 0, elev = 0, hole = false, group = undefined, tex = null, manualElev = false, mass = undefined, ignore = false, ignoreCollide = false }) {
+    const defMass = defaultPropMass(shape);
+    const intrinsicMass = Number.isFinite(mass) ? mass : defMass;
+    let geo, cshape, half, bodyMass;
     if (hole) {
       // объём дырки: цилиндр/конус/шар или бокс; сам по себе он «невесомый».
       // Н21-1: шар-дырка раньше превьюился БОКСОМ (sx/h/sz) с центром на
@@ -893,28 +953,28 @@ class BaseArena {
         half = h / 2;
       }
       cshape = new CANNON.Box(new CANNON.Vec3(0.001, 0.001, 0.001)); // заглушка: Mask=0
-      mass = 0;
+      bodyMass = 0;
     } else if (shape === 'ball') {
       geo = new THREE.SphereGeometry(r, 18, 12);
       cshape = new CANNON.Sphere(r);
-      half = r; mass = 0.08;
+      half = r; bodyMass = intrinsicMass;
     } else if (shape === 'cyl') {
       geo = new THREE.CylinderGeometry(r, r, hgt, 18);
       // cannon-es Cylinder: ось Y (вершины в плоскости XZ) — флип не нужен
       cshape = new CANNON.Cylinder(r, r, hgt, 12);
-      half = hgt / 2; mass = 0.2;
+      half = hgt / 2; bodyMass = intrinsicMass;
     } else if (shape === 'cone') {
       geo = new THREE.CylinderGeometry(0, r, hgt, 18);
       cshape = new CANNON.Cylinder(0.002, r, hgt, 10);
-      half = hgt / 2; mass = 0.12;
+      half = hgt / 2; bodyMass = intrinsicMass;
     } else if (shape === 'wedge') {
       geo = makeWedgeGeometry(sx, h, sz);
       cshape = wedgeConvex(sx, h, sz);
-      half = h / 2; mass = 0.12;
+      half = h / 2; bodyMass = intrinsicMass;
     } else {
       geo = new THREE.BoxGeometry(sx, h, sz);
       cshape = new CANNON.Box(new CANNON.Vec3(sx / 2, h / 2, sz / 2));
-      half = h / 2; mass = 0.15;
+      half = h / 2; bodyMass = intrinsicMass;
     }
     const y = elev + half;
     let mesh;
@@ -1002,7 +1062,7 @@ class BaseArena {
     this._scene.add(mesh);
     this._meshes.push(mesh);
 
-    const m = hole ? 0 : (pinned ? 0 : mass);
+    const m = hole ? 0 : (pinned ? 0 : bodyMass);
     const body = new CANNON.Body({
       mass: m,
       material: wall ? this.wallPhysMat : this.groundMat,
@@ -1024,12 +1084,14 @@ class BaseArena {
     // стрелка Y гизмо): перенос по X/Z сохраняет её, пока опора не станет
     // выше. Посадка на опору (стекинг) снимает флаг — тогда объект снова
     // едет по опоре вверх И ВНИЗ.
-    const prop = { shape, x, z, sx, sz, h, r, hgt, color, wall, pinned, rotX, rotY, rotZ, elev, hole, group, tex, manualElev: !!manualElev };
+    const prop = { shape, x, z, sx, sz, h, r, hgt, color, wall, pinned, rotX, rotY, rotZ, elev, hole, group, tex, manualElev: !!manualElev, mass: intrinsicMass, ignore: !!ignore, ignoreCollide: !!ignoreCollide };
     const handle = { mesh, body, prop };
     prop._handle = handle;
     if (hole) prop._inner = inner; // Н27: кисть/фигуры рисуют по стенкам тоннеля
     this._props.push(prop);
-    if (hole) body.collisionFilterMask = 0; // дырка ни с чем не сталкивается
+    // Фильтры коллизий: дырка/полный ignore — ни с чем; ignoreCollide — только
+    // с полом (группа 1); обычный проп — со всеми, кроме других ignoreCollide.
+    applyPropCollisionFilters(body, prop);
     return handle;
   }
 
@@ -1052,6 +1114,9 @@ class BaseArena {
       group: old.group, // Н10-2: группа тоже переживает resizeProp
       tex: old.tex ?? null, // Н17-2: dataURL рисунка не теряется даже без канваса
       manualElev: !!old.manualElev, // Н23-3: ручная высота тоже переживает пересоздание
+      mass: dims.mass ?? old.mass, // этап 4: масса переживает пересоздание
+      ignore: dims.ignore ?? !!old.ignore, // этап 4: «игнор коллизий» тоже
+      ignoreCollide: dims.ignoreCollide ?? !!old.ignoreCollide, // «только пол»
     };
     // текстуру переносим: заранее отвязываем от старого prop (иначе dispose)
     const texCanvas = old._texCanvas, tex = old._tex, texData = old.tex;
@@ -1114,9 +1179,81 @@ class BaseArena {
     handle.prop.z = z;
   }
 
+  // Тело под проп с заданной массой (pin/unpin и смена массы).
+  _bodyFor(prop, mass) {
+    let cshape;
+    if (prop.shape === 'ball') cshape = new CANNON.Sphere(prop.r);
+    else if (prop.shape === 'cyl') cshape = new CANNON.Cylinder(prop.r, prop.r, prop.hgt, 12);
+    else if (prop.shape === 'cone') cshape = new CANNON.Cylinder(0.002, prop.r, prop.hgt, 10);
+    else if (prop.shape === 'wedge') cshape = wedgeConvex(prop.sx, prop.h, prop.sz);
+    else cshape = new CANNON.Box(new CANNON.Vec3(prop.sx / 2, prop.h / 2, prop.sz / 2));
+    const body = new CANNON.Body({
+      mass,
+      material: prop.wall ? this.wallPhysMat : this.groundMat,
+      angularDamping: 0.3,
+      linearDamping: 0.05,
+    });
+    body.addShape(cshape);
+    applyPropCollisionFilters(body, prop);
+    return body;
+  }
+
+  // Смена массы без потери положения/поворота. У закреплённого и у вырезания
+  // масса не влияет на тело (0) — запоминаем новую для будущего unpin/выреза.
+  setPropMass(handle, mass) {
+    const p = handle.prop;
+    const m = Math.max(0.01, Math.min(1000, Number(mass) || 0.01));
+    if (p.hole || p.pinned) {
+      p.mass = m;
+      // у закреплённого/вырезания тело пересоздавать не нужно, но фильтры
+      // (например, напрямую изменённый ignoreCollide) синхронизируем
+      if (handle.body && !p.hole) applyPropCollisionFilters(handle.body, p);
+      return;
+    }
+    if (p.mass === m && handle.body.mass === m) {
+      applyPropCollisionFilters(handle.body, p);
+      return;
+    }
+    const b = handle.body;
+    const px = b.position.x, py = b.position.y, pz = b.position.z;
+    this._world.removeBody(b);
+    let si = this._static.indexOf(b);
+    if (si >= 0) this._static.splice(si, 1);
+    let di = this._dyn.indexOf(b);
+    if (di >= 0) this._dyn.splice(di, 1);
+    const nb = this._bodyFor(p, m);
+    nb.position.set(px, py, pz);
+    nb.quaternion.copy(b.quaternion);
+    nb.velocity.set(0, 0, 0);
+    nb.angularVelocity.set(0, 0, 0);
+    applyPropCollisionFilters(nb, p);
+    this._world.addBody(nb);
+    this._dyn.push(nb);
+    handle.body = nb;
+    p.mass = m;
+    nb.wakeUp();
+  }
+
+  // «Игнор коллизий»: объект не сталкивается ни с чем (как дырка, но сплошной
+  // и не вырезает соседей). Меняется только маска тела — пересборка не нужна.
+  setIgnore(handle, ignore) {
+    const p = handle.prop;
+    p.ignore = !!ignore;
+    if (handle.body && !p.hole) applyPropCollisionFilters(handle.body, p);
+  }
+
+  // «Только пол»: объект не сталкивается с роботом и другими объектами, но
+  // остаётся на полу (группа 8 + маска группы пола 1). У дырки физики нет.
+  setIgnoreCollide(handle, ignoreCollide) {
+    const p = handle.prop;
+    p.ignoreCollide = !!ignoreCollide;
+    if (handle.body && !p.hole) applyPropCollisionFilters(handle.body, p);
+  }
+
   // Закрепить/открепить: пересоздаём тело (mass 0 ↔ динамическое)
   setPinned(handle, pinned) {
     if (handle.prop.pinned === pinned) return;
+    if (handle.prop.hole) { handle.prop.pinned = pinned; return; } // вырез и так без физики
     const b = handle.body;
     const px = b.position.x, py = b.position.y, pz = b.position.z;
     this._world.removeBody(b);
@@ -1125,18 +1262,7 @@ class BaseArena {
     let di = this._dyn.indexOf(b);
     if (di >= 0) this._dyn.splice(di, 1);
 
-    const m = pinned ? 0 : (handle.prop.shape === 'ball' ? 0.08 : handle.prop.shape === 'cyl' ? 0.2 : 0.15);
-    const nb = new CANNON.Body({
-      mass: m,
-      material: handle.prop.wall ? this.wallPhysMat : this.groundMat,
-      angularDamping: 0.3,
-      linearDamping: 0.05,
-    });
-    if (handle.prop.shape === 'ball') nb.addShape(new CANNON.Sphere(handle.prop.r));
-    else if (handle.prop.shape === 'cyl') nb.addShape(new CANNON.Cylinder(handle.prop.r, handle.prop.r, handle.prop.hgt, 12));
-    else if (handle.prop.shape === 'cone') nb.addShape(new CANNON.Cylinder(0.002, handle.prop.r, handle.prop.hgt, 10));
-    else if (handle.prop.shape === 'wedge') nb.addShape(wedgeConvex(handle.prop.sx, handle.prop.h, handle.prop.sz));
-    else nb.addShape(new CANNON.Box(new CANNON.Vec3(handle.prop.sx / 2, handle.prop.h / 2, handle.prop.sz / 2)));
+    const nb = this._bodyFor(handle.prop, pinned ? 0 : (Number.isFinite(handle.prop.mass) ? handle.prop.mass : defaultPropMass(handle.prop.shape)));
     nb.position.set(px, py, pz);
     if (handle.prop.rotX || handle.prop.rotY || handle.prop.rotZ) {
       nb.quaternion.setFromEuler(handle.prop.rotX || 0, handle.prop.rotY || 0, handle.prop.rotZ || 0);
@@ -1163,6 +1289,12 @@ class BaseArena {
   // только у прямоугольных/клиновых дырок.
   // Вызывать после перемещения/изменения/удаления props.
   updateHolePhysics() {
+    // На всякий случай синхронизируем фильтры с полями prop (например, при
+    // прямом изменении prop.ignoreCollide) — дешево и лечит рассинхрон тела.
+    for (const p of this._props) {
+      const h = p._handle;
+      if (h && h.body) applyPropCollisionFilters(h.body, p);
+    }
     const holes = this._props.filter((p) => p.hole);
     for (const p of this._props) {
       if (p.hole) continue; // маска уже 0 (addProp), вырезать нечего
@@ -1202,6 +1334,9 @@ class BaseArena {
     const holeAabbs = [];
     for (const hp of holes) {
       if (hp === p) continue;
+      // Этап 3: сгруппированная дырка режет только объекты своей группы
+      // (несгруппированные — всё, включая статику)
+      if (hp.group && hp.group !== p.group) continue;
       const a = this._holeAabbLocal(p, hp);
       // касание только если пересекаемся с исходным боксом
       if (Math.abs(a.c.x) < a.hx + p.sx / 2 && Math.abs(a.c.y) < a.hy + p.h / 2
@@ -1247,6 +1382,8 @@ class BaseArena {
     const cuts = [];
     for (const hp of holes) {
       if (hp === p) continue;
+      // Этап 3: сгруппированная дырка режет только объекты своей группы
+      if (hp.group && hp.group !== p.group) continue;
       const a = this._holeAabbLocal(p, hp);
       if (Math.abs(a.c.x) < a.hx + ext && Math.abs(a.c.y) < a.hy + ext
         && Math.abs(a.c.z) < a.hz + ext) cuts.push(a);
@@ -1491,6 +1628,13 @@ class BaseArena {
   // группируем по материалу.
   syncCutStencil() {
     const holes = this._props.filter((p) => p.hole);
+    // Этап 3: карта «меш → группа пропа» (undefined у статики/борта) —
+    // сгруппированная дырка не должна резать объекты других групп
+    const meshGroup = new Map();
+    for (const p of this._props) {
+      const m = p._handle && p._handle.mesh;
+      if (m) meshGroup.set(m, p.group);
+    }
     const aabbs = holes.map((hp) => this._holeWorldAabb(hp));
     const byMat = new Map();
     const needMarker = new Map(); // hp → есть ли «экранный» резак под дыркой
@@ -1510,16 +1654,19 @@ class BaseArena {
       const bb = new THREE.Box3().setFromObject(m);
       let cut = false;
       for (let k = 0; k < holes.length; k++) {
-        const hs = holes[k].shape;
+        const hp = holes[k];
+        // Этап 3: сгруппированная дырка режет только объекты своей группы
+        // (у статиков/бортов группы нет — они её не режут)
+        if (hp.group && hp.group !== meshGroup.get(m)) continue;
+        const hs = hp.shape;
         if (isBoxGeo && hs !== 'cyl' && hs !== 'ball' && hs !== 'cone') continue;
         if (!bb.intersectsBox(aabbs[k])) continue;
         cut = true;
-        needMarker.set(holes[k], true);
-        if (!firstHit.has(holes[k])) firstHit.set(holes[k], m);
-        if (!centerHit.has(holes[k])) {
-          const hp = holes[k];
+        needMarker.set(hp, true);
+        if (!firstHit.has(hp)) firstHit.set(hp, m);
+        if (!centerHit.has(hp)) {
           const hc = new THREE.Vector3(hp.x, hp.elev + this._halfOf(hp), hp.z);
-          if (bb.containsPoint(hc)) centerHit.set(holes[k], m);
+          if (bb.containsPoint(hc)) centerHit.set(hp, m);
         }
       }
       byMat.set(mat, byMat.get(mat) || cut);
@@ -1813,6 +1960,7 @@ class BaseArena {
       });
       stub.addShape(new CANNON.Box(new CANNON.Vec3(0.001, 0.001, 0.001)));
       stub.position.set(p.x, p.elev + 0.001, p.z);
+      applyPropCollisionFilters(stub, p);
       this._world.addBody(stub);
       (p.pinned ? this._static : this._dyn).push(stub);
       h.body = stub;
@@ -1827,17 +1975,26 @@ class BaseArena {
       if (b && b.shapes.length === 1 && s0.type === 'Box'
         && Math.abs(s0.halfExtents.x - p.sx / 2) < 1e-6
         && Math.abs(s0.halfExtents.y - p.h / 2) < 1e-6
-        && Math.abs(s0.halfExtents.z - p.sz / 2) < 1e-6) return;
+        && Math.abs(s0.halfExtents.z - p.sz / 2) < 1e-6
+        && b.mass === propBodyMass(p)) {
+        applyPropCollisionFilters(b, p); // та же форма/масса — синхронизируем только фильтры
+        return;
+      }
     }
     // пересобрать: составное тело из частей
     const old = h.body;
-    // Н15-6: при «заживлении» (кусок один и полный) тело ставим по канону
-    // prop — old может быть стабом 2 мм с позиции у пола, и бокс остался бы
-    // втопленным. При частичном вырезе наоборот храним текущую позу (динамика).
+    // Н15-6: при «заживлении» (кусок один и полный) тело обычно ставим по
+    // канону prop — old может быть стабом 2 мм с позиции у пола, и бокс остался
+    // бы втопленным. Но если old — составное тело, его поза может быть не
+    // канонической (динамика уехала физикой), поэтому держим её: канонизируем
+    // только стаб. Этап 3: группировка/разгруппировка вызывает пересборку
+    // вырезов, и динамика вне группы не должна телепортироваться.
     const full1 = pieces.length === 1 && this._isFullPiece(pieces[0], p);
-    const keepPos = full1
-      ? new CANNON.Vec3(p.x, p.elev + p.h / 2, p.z)
-      : (old ? old.position.clone() : new CANNON.Vec3(p.x, p.elev + this._halfOf(p), p.z));
+    const keepPos = full1 && old && old.shapes.length > 1
+      ? old.position.clone()
+      : (full1
+        ? new CANNON.Vec3(p.x, p.elev + p.h / 2, p.z)
+        : (old ? old.position.clone() : new CANNON.Vec3(p.x, p.elev + this._halfOf(p), p.z)));
     const keepQ = full1
       ? new CANNON.Quaternion().setFromEuler(p.rotX || 0, p.rotY || 0, p.rotZ || 0)
       : (old ? old.quaternion.clone() : new CANNON.Quaternion());
@@ -1855,13 +2012,14 @@ class BaseArena {
           : p.sx * p.h * p.sz;
     let cutV = 0;
     for (const pc of pieces) cutV += 8 * pc.hx * pc.hy * pc.hz;
-    const baseMass = p.pinned ? 0 : (p.shape === 'ball' ? 0.08 : p.shape === 'cyl' ? 0.2 : 0.15);
+    const baseMass = propBodyMass(p);
     const body = new CANNON.Body({
-      mass: baseMass ? Math.max(0.01, baseMass * (cutV / Math.max(1e-9, fullV))) : 0,
+      mass: baseMass > 0 ? baseMass * (cutV / Math.max(1e-9, fullV)) : 0,
       material: p.wall ? this.wallPhysMat : this.groundMat,
       angularDamping: 0.3,
       linearDamping: 0.05,
     });
+    applyPropCollisionFilters(body, p);
     for (const pc of pieces) {
       body.addShape(new CANNON.Box(new CANNON.Vec3(pc.hx, pc.hy, pc.hz)),
         new CANNON.Vec3(pc.cx, pc.cy, pc.cz));
@@ -1906,6 +2064,8 @@ class BaseArena {
       nb.addShape(new CANNON.Box(new CANNON.Vec3(want[0], want[1], want[2])));
       nb.position.set(st.x, st.y, st.z);
       if (st.rotZ) nb.quaternion.setFromEuler(0, 0, st.rotZ);
+      nb.collisionFilterGroup = PROP_GROUP;
+      nb.collisionFilterMask = NORMAL_PROP_MASK;
       this._world.addBody(nb);
       this._static.push(nb);
       st.body = nb;
@@ -1939,6 +2099,8 @@ class BaseArena {
     }
     body.position.set(st.x, st.y, st.z);
     if (st.rotZ) body.quaternion.setFromEuler(0, 0, st.rotZ);
+    body.collisionFilterGroup = PROP_GROUP;
+    body.collisionFilterMask = NORMAL_PROP_MASK;
     this._world.addBody(body);
     this._static.push(body);
     st.body = body;
@@ -1952,7 +2114,8 @@ class BaseArena {
     if (!h || !this._world) return;
     const b = h.body;
     const s0 = b && b.shapes[0];
-    if (b && b.shapes.length === 1) {
+    const wantMass = propBodyMass(p);
+    if (b && b.shapes.length === 1 && b.mass === wantMass) {
       const okBox = p.shape === 'box' && s0.type === 'Box'
         && Math.abs(s0.halfExtents.x - p.sx / 2) < 1e-6
         && Math.abs(s0.halfExtents.y - p.h / 2) < 1e-6
@@ -1963,7 +2126,10 @@ class BaseArena {
         && Math.abs(s0.radiusBottom - p.r) < 1e-6
         && Math.abs(s0.height - p.hgt) < 1e-6;
       const okWedge = p.shape === 'wedge' && s0.type === 'ConvexPolyhedron';
-      if (okBox || okBall || okCyl || okWedge) return;
+      if (okBox || okBall || okCyl || okWedge) {
+        applyPropCollisionFilters(b, p); // форма/масса те же — только фильтры могли уехать
+        return;
+      }
     }
     const px = b ? b.position.x : p.x;
     const py = b ? b.position.y : p.elev + this._halfOf(p);
@@ -1975,13 +2141,14 @@ class BaseArena {
       let di = this._dyn.indexOf(b);
       if (di >= 0) this._dyn.splice(di, 1);
     }
-    const m = p.pinned ? 0 : (p.shape === 'ball' ? 0.08 : p.shape === 'cyl' ? 0.2 : 0.15);
+    const m = propBodyMass(p);
     const nb = new CANNON.Body({
       mass: m,
       material: p.wall ? this.wallPhysMat : this.groundMat,
       angularDamping: 0.3,
       linearDamping: 0.05,
     });
+    applyPropCollisionFilters(nb, p);
     if (p.shape === 'ball') nb.addShape(new CANNON.Sphere(p.r));
     else if (p.shape === 'cyl') nb.addShape(new CANNON.Cylinder(p.r, p.r, p.hgt, 12));
     else if (p.shape === 'cone') nb.addShape(new CANNON.Cylinder(0.002, p.r, p.hgt, 10));

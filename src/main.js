@@ -152,12 +152,146 @@ function applyContactMaterials(arena) {
   }
 }
 
+// ── Безопасная стартовая позиция ──
+// Если старт оказывается внутри препятствия (особенно статичного: робот
+// начинает «в стене» и проваливается сквозь поле — видно на релоде после
+// сохранения такой расстановки), сдвигаем робота к ближайшему свободному
+// месту рядом со стартом. Саму расстановку/маршрут не меняем.
+function safeSpawnPose(arena, robot, preferred) {
+  if (!arena || !robot || !preferred) return preferred;
+  const shape = robot.body && robot.body.shapes && robot.body.shapes[0];
+  if (!shape) return preferred;
+  const hx = shape.halfExtents.x + 0.02;
+  const hy = shape.halfExtents.y + 0.015; // кастеры ниже корпуса
+  const hz = shape.halfExtents.z + 0.02;
+  const y = robot.chassisY();
+  const bottom = y - hy, top = y + hy;
+  const W = arena.sizeW, D = arena.sizeD;
+  const inside = (px, pz) =>
+    px > -W / 2 + hx + 0.05 && px < W / 2 - hx - 0.05 &&
+    pz > -D / 2 + hz + 0.05 && pz < D / 2 - hz - 0.05;
+  const blocked = (px, pz) => {
+    if (!inside(px, pz)) return true;
+    for (const p of arena._props || []) {
+      const m = p._handle && p._handle.mesh;
+      if (!m) continue;
+      m.updateWorldMatrix(true, false);
+      const geo = m.geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const bb = geo.boundingBox.clone().applyMatrix4(m.matrixWorld);
+      // нет вертикального пересечения — объект не мешает (пол/тонкая платформа)
+      if (bb.max.y <= bottom + 0.002 || bb.min.y >= top - 0.002) continue;
+      if (bb.max.x >= px - hx && bb.min.x <= px + hx &&
+          bb.max.z >= pz - hz && bb.min.z <= pz + hz) return true;
+    }
+    return false;
+  };
+  if (!blocked(preferred.x, preferred.z)) return preferred;
+
+  const maxR = Math.max(0.5, Math.min(W, D) / 2 - 0.3);
+  const distances = [0.35, 0.55, 0.8, 1.1, 1.5, 2.0, 2.5, 3.0];
+  const angles = 16;
+  for (const dist of distances) {
+    if (dist > maxR) break;
+    for (let i = 0; i < angles; i++) {
+      const a = (i / angles) * Math.PI * 2;
+      const px = preferred.x + Math.cos(a) * dist;
+      const pz = preferred.z + Math.sin(a) * dist;
+      if (!blocked(px, pz)) return { x: px, z: pz, yawDeg: preferred.yawDeg };
+    }
+  }
+  return null; // поле переполнено — оставляем старт как есть
+}
+
 function resetRobot() {
   const sp = app.arena.startPose;
-  app.robot.resetTo(sp.x, sp.z, sp.yawDeg);
+  // сначала возвращаем динамические препятствия на места, затем проверяем
+  // старт уже относительно их финальных позиций
   app.arena.reset();
+  const free = safeSpawnPose(app.arena, app.robot, sp);
+  const pose = free || sp;
+  app.robot.resetTo(pose.x, pose.z, pose.yawDeg);
   if (app.arena.judge) app.arena.judge.reset();
   hideBanner();
+  if (free && (Math.abs(free.x - sp.x) > 1e-6 || Math.abs(free.z - sp.z) > 1e-6)) {
+    console.warn('[spawn] старт пересекает препятствие, робот стартует рядом',
+      { from: sp, to: free });
+    status('старт занят препятствием — робот стартует рядом');
+  }
+}
+
+// ── Стартовая камера ──
+// Обычный старт 4×4 без препятствий уже смотрит на робота, камеру не трогаем.
+// Для больших полей (5×5+) фиксированная дистанция 2.6 м показывала только
+// центр, а если робот или поставленные на поле препятствия были за кадром
+// (большое поле, перенесённая стартовая точка, объект у края), один раз
+// подбираем цель/дистанцию и показываем поле вместе с ними. Иначе после
+// перезагрузки игрок видел бы поле/сцену, но не главный объект.
+function frameArenaForStartup() {
+  const rig = app.rig, arena = app.arena, robot = app.robot;
+  if (!rig || !arena || !robot) return;
+  const cam = rig.camera;
+  rig.update(0);
+  cam.updateMatrixWorld();
+  const V = THREE.Vector3;
+  const inView = (p, margin = 0.95) => {
+    const q = p.clone().project(cam);
+    return q.z > -1 && q.z < 1 && Math.abs(q.x) <= margin && Math.abs(q.y) <= margin;
+  };
+
+  // Объекты, которые должны быть в кадре: сам робот и все препятствия
+  // (их мировые bbox; для дырок/групп тоже — они внутри поля).
+  const objs = [new V(robot.body.position.x, robot.body.position.y, robot.body.position.z)];
+  for (const p of arena._props || []) {
+    const m = p._handle && p._handle.mesh;
+    if (!m) continue;
+    m.updateWorldMatrix(true, false);
+    const geo = m.geometry;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    if (!geo.boundingBox) continue;
+    const bb = geo.boundingBox.clone().applyMatrix4(m.matrixWorld);
+    objs.push(
+      new V((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2),
+      new V(bb.min.x, bb.min.y, bb.min.z),
+      new V(bb.max.x, bb.max.y, bb.max.z),
+    );
+  }
+  // Большое поле целиком тоже показываем: иначе при 8×8 камера на 2.6 м
+  // оставляла арену за кадром, хотя робот был в центре.
+  const largeArena = Math.max(arena.sizeW, arena.sizeD) > 4.5;
+  if (!largeArena && objs.length && objs.every((p) => inView(p))) return;
+
+  // Что-то ушло за кадр — показываем поле и все объекты: цель в центр
+  // габаритов, дистанцию растягиваем, пока точка не попадёт в виртуальную
+  // точку с небольшим запасом. При необходимости чуть приподнимаем камеру.
+  const all = objs.slice();
+  all.push(new V(0, 0, 0));
+  all.push(new V(-arena.sizeW / 2, 0, -arena.sizeD / 2));
+  all.push(new V(arena.sizeW / 2, 0, arena.sizeD / 2));
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (const p of all) {
+    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); minZ = Math.min(minZ, p.z);
+    maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); maxZ = Math.max(maxZ, p.z);
+  }
+  rig.orbit.target.set((minX + maxX) / 2, Math.max(0.2, (minY + maxY) / 2), (minZ + maxZ) / 2);
+  let d = rig.orbit.distance;
+  const pitches = [rig.orbit.pitch, Math.min(rig.orbit.maxPitch, rig.orbit.pitch + 0.25), rig.orbit.maxPitch];
+  for (const pitch of pitches) {
+    rig.orbit.pitch = pitch;
+    for (let i = 0; i < 40; i++) {
+      rig.orbit.distance = d;
+      rig.update(0);
+      cam.updateMatrixWorld();
+      if (all.every((p) => inView(p, 0.98))) return;
+      d *= 1.18;
+      if (d > 300) break;
+    }
+  }
+  // Аварийный вариант: сверху, с большим запасом.
+  rig.orbit.pitch = rig.orbit.maxPitch;
+  rig.orbit.distance = 300;
+  rig.update(0);
 }
 
 // ── Панель судейства и баннер ──
@@ -481,6 +615,8 @@ function boot() {
       this.defaultSize = options.defaultSize || { w: 420, h: 400 };
       this.minSize = options.minSize || { w: 320, h: 200 };
       this.maxSize = options.maxSize || { w: 1200, h: 800 };
+      this.resizable = options.resizable !== false;
+      this.avoidOverlap = !!options.avoidOverlap;
       this.weight = options.weight || (this.defaultSize.w * this.defaultSize.h);
       this.maximizable = !!options.maximizable;
       this.onOpen = options.onOpen || (() => {});
@@ -581,6 +717,7 @@ function boot() {
       this.el.style.display = '';
       this._applyState();
       if (this._layout) { this._layout.bring(this); this._layout.relayout(); }
+      this.focus();
       this.onOpen();
       clearTimeout(this._animTimer_open);
       this._animTimer_open = setTimeout(() => this.el.classList.remove('opening'), 360);
@@ -599,7 +736,7 @@ function boot() {
         if (done || token !== this._closeSeq) return;
         done = true;
         this.el.removeEventListener('animationend', onEnd);
-        this.el.classList.remove('open', 'closing', 'dragging-tile');
+        this.el.classList.remove('open', 'closing');
         const wasMaxNow = this.maximized;
         this.maximized = false;
         this.el.classList.remove('maximized');
@@ -616,17 +753,22 @@ function boot() {
       setTimeout(finish, 260);
     }
 
-    toggle() { if (this.state.open) this.close(); else this.open(); }
+    toggle() {
+      if (this.state.minimized) this.toggleMinimize();
+      else if (this.state.open) this.close();
+      else this.open();
+    }
 
     toggleMinimize() {
       if (!this.state.open) return;
       if (this.maximized) this.toggleMaximize();
+      const rect = this._layoutRect || { x: this.el.offsetLeft, y: this.el.offsetTop, w: this.el.offsetWidth, h: this.el.offsetHeight };
       this.state.minimized = !this.state.minimized;
       this._applyState();
       if (this.state.minimized) this._animate('minimizing', 220);
       else this._animate('maximizing', 220);
       if (this._layout) this._layout.relayout();
-      this.onResize(this.state.w, this.state.h);
+      this.onResize(rect.w, rect.h);
     }
 
     toggleMaximize() {
@@ -648,7 +790,18 @@ function boot() {
     isOpen() { return this.state.open; }
     isMinimized() { return this.state.minimized; }
     isPinned() { return this.pinned; }
-    focus() { /* раскладка не допускает перекрытий — поднимать окна не нужно */ }
+    focus() {
+      // Окна могут перекрываться — поднимаем активное поверх остальных,
+      // но ниже слоя поповеров (z-index 80).
+      let max = 0;
+      for (const el of document.querySelectorAll('.win')) {
+        if (el === this.el) continue;
+        const z = parseInt(el.style.zIndex, 10);
+        const v = Number.isFinite(z) ? z : 40;
+        if (v > max) max = v;
+      }
+      this.el.style.zIndex = String(Math.min(max + 1, 79));
+    }
 
     destroy() { /* глобальных обработчиков больше нет */ }
   }
@@ -813,9 +966,11 @@ function boot() {
     onOpen: () => {
       $('btn-builder').classList.add('active');
       hideOtherWindows('builder');
+      builder.open();
       if (typeof syncEditMode === 'function') syncEditMode();
     },
     onClose: () => {
+      builder.close();
       $('btn-builder').classList.remove('active');
       if (typeof syncEditMode === 'function') syncEditMode();
     }
@@ -823,7 +978,10 @@ function boot() {
   windows.builder = builderWin;
 
   // ── Редактор арены ──
-  const arenaEd = createArenaEditor({ app });
+  // Важно: присваиваем внешнюю переменную, а не создаём локальную const —
+  // buildArena() (модульная функция) должна иметь доступ к редактору и
+  // подгружать сохранённые препятствия при смене/пересборке арены.
+  arenaEd = createArenaEditor({ app });
 
   const arenaWin = new Win('arena-panel', {
     storageKey: 'roboarena3d.win.arena',
@@ -856,7 +1014,21 @@ function boot() {
   });
   windows.simulation = simulationWin;
 
-  // Тайловая раскладка: окна не перекрываются, зазор един для всех.
+  // ── Аккаунт: окно входа/профиля фиксированного размера, которое не
+  // перекрывает другие окна (при перетаскивании прижимается к свободному месту) ──
+  const accountWin = new Win('account-overlay', {
+    storageKey: 'roboarena3d.win.account',
+    defaultPos: { x: Math.max(24, Math.round((window.innerWidth - 900) / 2)), y: 100 },
+    defaultSize: { w: 900, h: 700 },
+    minSize: { w: 640, h: 520 },
+    maxSize: { w: 900, h: 700 },
+    resizable: false,
+    avoidOverlap: true,
+  });
+  windows.account = accountWin;
+
+  // Свободная раскладка: окна перетаскиваются/изменяют размер, окно аккаунта
+  // не допускает перекрытий с другими окнами.
   const layout = createWindowLayout({
     gap: 10,
     topIs: () => { const tb = $('topbar'); return tb ? tb.getBoundingClientRect().bottom : 0; },
@@ -935,12 +1107,8 @@ function boot() {
   // Help button
   $('btn-help').addEventListener('click', () => helpWin.toggle());
 
-  // Account button
-  $('btn-account').addEventListener('click', () => {
-    // Account overlay is handled separately
-  });
-
-  // Жесты на вьюпорте: сначала редактор робота, затем редактор арены,
+  // Account button (открытие окна обрабатывает account.js)
+  // ── Жесты на вьюпорте: сначала редактор робота, затем редактор арены,
   // иначе — штатная орбита камеры.
   app.rig.inputGuard = (e) => {
     if (builder && builder.active) return builder.guard(e);
@@ -948,6 +1116,11 @@ function boot() {
     return false;
   };
   arenaEd.reload(app.arena); // препятствия для арены, собранной при инициализации мира
+  // Редактор арены создаётся ПОСЛЕ первой сборки/сброса, поэтому препятствия
+  // подгружаются позже первого resetRobot(). Сбрасываем робота ещё раз,
+  // чтобы старт уже учитывал сохранённые объекты (иначе при препятствии на
+  // старте робот успевал провалиться сквозь поле до загрузки пропсов).
+  resetRobot();
   installHelp();
 
   // ── Горячие клавиши редакторов (просьба 13): G — режим, Q/E — поворот,
@@ -985,7 +1158,8 @@ function boot() {
   $('speed-select').value = String(app.simSpeed);
   let savedArena = null;
   try { savedArena = localStorage.getItem(LS.arena); } catch { /* пусто */ }
-  const arenaName = ['line', 'maze', 'sandbox'].includes(savedArena) ? savedArena : 'sandbox';
+  const arenaName = ['line', 'maze', 'eight', 'kegely', 'sandbox'].includes(savedArena)
+    ? savedArena : 'sandbox';
   $('arena-select').value = arenaName;
   if (arenaName !== 'sandbox') {
     buildArena(arenaName);
@@ -1081,6 +1255,12 @@ function boot() {
     },
   };
 
+  // На старте основная сцена обязана рисоваться: студия редактора робота —
+// это подмена сцены только пока открыт редактор, после загрузки её быть не
+// должно (иначе арена/объекты были бы невидимы).
+  app.rig.setOverride(null);
+  // Если старт/препятствия вне текущего кадра — вписать поле и объекты.
+  frameArenaForStartup();
   requestAnimationFrame(tick);
   status('готов');
 }

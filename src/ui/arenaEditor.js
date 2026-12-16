@@ -411,9 +411,8 @@ export function createArenaEditor({ app }) {
   let selected = -1;
   const selSet = new Set();  // Н9-2: группа выделенных (включая primary=selected) — Shift+клик
   let groupSnap = null;      // снимок позиций группы на время перетаскивания
-  let dragGuard = null;      // пары для проверки пересечений при перетаскивании
-  let dragPos = null;        // исходные позиции выделенных на время драга
   let gzGroup = null;        // то же для перетаскивания гизмо
+  let gzOverlap0 = false;     // была ли пересечение до гизмо
   let clip = null;           // Н9-3: буфер обмена { props: [desc], origin: {x,z} }
   let stampMode = null;      // Н9-4: тип-ключ штампа («ставить много до ПКМ»)
   let lastMouse = null;      // Н9-3/8: последняя точка курсора на полу
@@ -422,6 +421,7 @@ export function createArenaEditor({ app }) {
   let pasteMode = false;     // Н12-4: призрачная вставка буфера (ставим кликами до ПКМ)
   let pasteGhost = null;     // Н12-4: призрак содержимого буфера под курсором
   let dragging = false;      // тащим объект
+  let dragOverlap0 = false;   // была ли пересечение до драга (для предупреждения)
   let dragKind = 'xz';       // плоскость драга под камеру: 'xz' (сверху) | 'vert' (сбоку)
   let lockElev = 0;          // ПН10-4 → Н22-7: высота захвата больше не замораживает драг (поиск опоры живой)
   let lockAxis = null;       // ПН10-4: 'x'|'z' — горизонтальная ось, запертая вертикальной плоскостью
@@ -796,18 +796,19 @@ export function createArenaEditor({ app }) {
 
   // Н28-2: пересекается ли хоть один из новых предметов со «старыми»
   // (дырки-вырезы не считаются помехой; соприкосновение вплотную — объём 0 —
-  // разрешено: так копия встаёт на опору)
+  // разрешено: так копия встаёт на опору). ignoreCollide — и новые, и старые
+  // не участвуют в проверке: не блокируют и не блокируются.
   function pasteBlocked(added) {
     const newSet = new Set(added);
     const boxes = [];
     for (const nh of added) {
-      if (nh.prop.hole) continue;
+      if (nh.prop.hole || nh.prop.ignoreCollide) continue;
       nh.mesh.updateMatrixWorld(true);
       boxes.push(new THREE.Box3().setFromObject(nh.mesh));
     }
     for (const bb of boxes) {
       for (const oh of handles) {
-        if (newSet.has(oh) || oh.prop.hole) continue;
+        if (newSet.has(oh) || oh.prop.hole || oh.prop.ignoreCollide) continue;
         oh.mesh.updateMatrixWorld(true);
         if (boxOverlapVol(bb, _nbB.setFromObject(oh.mesh)) > 1e-9) return true;
       }
@@ -894,37 +895,12 @@ export function createArenaEditor({ app }) {
     if (h.body.wakeUp) h.body.wakeUp();
   }
 
-  let gzGuard = null;
-  let gzSnap = null;
-  function gzRestore() {
-    if (!gzSnap || !app.arena) return;
-    for (const s of gzSnap) {
-      const h = s.h;
-      h.mesh.position.copy(s.pos);
-      h.mesh.quaternion.copy(s.quat);
-      h.mesh.scale.copy(s.scale);
-      h.prop.x = s.x; h.prop.z = s.z; h.prop.elev = s.elev;
-      h.prop.rotX = s.rx; h.prop.rotY = s.ry; h.prop.rotZ = s.rz;
-      h.mesh.rotation.set(s.rx, s.ry, s.rz);
-      applyBodyFromMesh(h);
-    }
-  }
   gizmo.cb = {
     onStart() {
       // Н9-2: при групповом переносе гизмо тащит всех выделенных.
       // Н19-1: снимок с высотами — члены едут жёстко, без «посадки на опору».
       const h = handles[selected];
-      gzGuard = collidePairsFor(selSet.size ? selSet : new Set([h]));
-      gzSnap = [];
-      for (const j of (selSet.size ? selSet : new Set([selected]))) {
-        const mh = handles[j];
-        if (!mh) continue;
-        gzSnap.push({
-          h: mh, pos: mh.mesh.position.clone(), quat: mh.mesh.quaternion.clone(), scale: mh.mesh.scale.clone(),
-          x: mh.prop.x, z: mh.prop.z, elev: mh.prop.elev || 0,
-          rx: mh.mesh.rotation.x, ry: mh.mesh.rotation.y, rz: mh.mesh.rotation.z,
-        });
-      }
+      gzOverlap0 = penetratingNeighbor(h);
       gzGroup = (h && selSet.size > 1)
         ? {
           base: { x: h.prop.x, z: h.prop.z, elev: h.prop.elev || 0 },
@@ -961,16 +937,16 @@ export function createArenaEditor({ app }) {
         }
         if (h.body.wakeUp) h.body.wakeUp();
       }
-      if (gzGuard && collisionNow(gzGuard)) {
-        gzRestore();
-        status2('мешает сосед — объект упёрся');
-      }
       syncEditFields();
     },
     onEnd() {
-      gzGroup = null; gzGuard = null; gzSnap = null;
+      gzGroup = null;
       if (app.arena) app.arena.updateHolePhysics();
       save();
+      // гизмо не откатывает — если появилось новое пересечение, предупредим
+      if (!gzOverlap0 && penetratingNeighbor(handles[selected])) {
+        status2('пересекает соседа — откат не выполнен');
+      }
     }, // Н9-2: дырка переехала — пересчитать вырезы
   };
 
@@ -1086,7 +1062,7 @@ export function createArenaEditor({ app }) {
     const A0 = obbOf(h);
     const nbs = [];
     for (const oh of handles) {
-      if (oh === h || oh.prop.hole) continue;
+      if (oh === h || oh.prop.hole || oh.prop.ignore || oh.prop.ignoreCollide) continue;
       if (selSet.has(handles.indexOf(oh))) continue;
       const gp = oh.prop.group, hp = h.prop.group;
       if (gp && hp && gp === hp) continue;
@@ -1108,6 +1084,7 @@ export function createArenaEditor({ app }) {
       start: st,
       anchor,
       nbs,
+      overlap0: penetratingNeighbor(h),
       goodHalf: Math.max(SIZE_MIN / 2, halfW),
     };
   }
@@ -1130,16 +1107,9 @@ export function createArenaEditor({ app }) {
     // останавливается у чужого тела (пересечение не растёт), уменьшение
     // всегда разрешено. Объект залипает на последнем «законном» размере.
     applySizeHalf(h, half);
-    let blocked = false;
-    if (sizeOverlapGrew(h)) {
-      half = sizeDrag.goodHalf;
-      applySizeHalf(h, half);
-      blocked = true;
-    } else {
-      sizeDrag.goodHalf = half;
-    }
+    sizeDrag.goodHalf = half;
     syncSizeHandles();
-    status2((blocked ? 'мешает сосед — ' : '') + Math.round(half * 2 * 1000) + ' мм');
+    status2(Math.round(half * 2 * 1000) + ' мм');
   }
 
   // Н24-2: применить кандидата-половину размера к мешу (превью до пересборки
@@ -1234,10 +1204,10 @@ export function createArenaEditor({ app }) {
     const sel = new Set(raw.map((x) => (typeof x === 'number' ? handles[x] : x)).filter(Boolean));
     const entries = [];
     for (const h of sel) {
-      if (!h || h.prop.hole) continue;
+      if (!h || h.prop.hole || h.prop.ignore || h.prop.ignoreCollide) continue;
       const a = obbOf(h);
       for (const oh of handles) {
-        if (sel.has(oh) || oh.prop.hole) continue;
+        if (sel.has(oh) || oh.prop.hole || oh.prop.ignore || oh.prop.ignoreCollide) continue;
         const gp = oh.prop.group, hp = h.prop.group;
         if (gp && hp && gp === hp) continue;
         entries.push({ h, oh, g0: obbGap(a, obbOf(oh)) });
@@ -1277,34 +1247,10 @@ export function createArenaEditor({ app }) {
     return false;
   }
 
-  // Н24-2: сблизился ли ТЕКУЩИЙ кандидат размера с соседями относительно
-  // старта драга (просвет уменьшился). Дырки (пересекаются с целями по
-  // задумке), «игнор. коллизии», выделенная группа и своя группа — не в счёт.
-  // Шар-к-шару — точная сфера-сфера (куб-прокси OBB шара слишком грубый).
-  function sizeOverlapGrew(h) {
-    const A = obbOf(h);
-    // Н28-3: eps — допуск касания (миллиметровый зазор/пенетрация физики не
-    // считаются пересечением). Раньше блокировалось ЛЮБОЕ увеличение
-    // минимального зазора: одностороннее растяжение двигает ЦЕНТР к маркеру,
-    // зазоры по всем осям с компонентой к соседу растут (становятся менее
-    // отрицательными) — рост запрещался даже без настоящего пересечения
-    // («нет пересечений, но не даёт менять»). Теперь: сосед УЖЕ пересекался
-    // на старте (g0 > eps) — запрещаем только углубление (сжаться наружу
-    // можно); иначе — только настоящее новое пересечение (g > eps).
-    // Уменьшение зазора ниже лимита не блокируется никогда.
-    const eps = 0.002;
-    for (const nb of sizeDrag.nbs) {
-      const g = nb.obb
-        ? obbGap(A, nb.obb)
-        : A.c.distanceTo(nb.c) - (A.he[0] + nb.r);
-      if (g > (nb.g0 > eps ? nb.g0 + 1e-7 : eps)) return true;
-    }
-    return false;
-  }
-
   function endSizeDrag() {
     if (!sizeDrag) return;
     const drag = sizeDrag;
+    const overlap0 = drag.overlap0;
     sizeDrag = null;
     if (selected < 0 || !app.arena) return;
     const h = handles[selected];
@@ -1337,6 +1283,9 @@ export function createArenaEditor({ app }) {
     renderEdit();
     save();
     updCount();
+    if (!overlap0 && penetratingNeighbor(handles[selected])) {
+      status2('пересекает соседа — откат не выполнен');
+    }
   }
 
   // Н14-3: двойной клик циклит режимы: перенос → кольца поворота → маркеры
@@ -1492,20 +1441,236 @@ export function createArenaEditor({ app }) {
   }
 
   // ── Окно редактирования выбранного объекта ──
-  // max — потолок размера в мм (ПН9-4: до 1000×1000×1000)
-  const numRow = (label, f, v, step = 1, w = 62, max = null) =>
-    `<div class="num-row"><span class="lb">${label}</span><input type="number" data-f="${f}" value="${v}" step="${step}"${max !== null ? ` max="${max}"` : ''} style="width:${w}px"></div>`;
+  // Обычная строка: подпись + поле ввода без кнопок ± (масса, цвет).
+  // Поля геометрии, которые могут сдвинуть/повернуть/изменить размер.
+  const GEO_EDIT_FIELDS = new Set(['x', 'z', 'elev', 'rotX', 'rotY', 'rotZ', 'sx', 'sz', 'h', 'dia', 'hgt']);
+  const plainRow = (label, f, v, { step = 1, min = -Infinity, max = Infinity, w = 96 } = {}) => {
+    const minA = Number.isFinite(min) ? ` min="${min}"` : '';
+    const maxA = Number.isFinite(max) ? ` max="${max}"` : '';
+    return `<div class="num-row plain-row"><span class="lb">${label}</span>`
+      + `<input type="number" data-f="${f}" value="${v}" step="${step}"${minA}${maxA} style="width:${w}px"></div>`;
+  };
+
+  // Простое поле выбора цвета.
+  const colorRow = (label, f, value) =>
+    `<div class="num-row plain-row color-row"><span class="lb">${label}</span>`
+    + `<input type="color" data-f="${f}" value="${value}" style="width:56px;height:38px;padding:0"></div>`;
+
+  // Поворот: крупные ±, числовое поле и большой слайдер под ним.
+  const rotRow = (label, f, v, { step = 5, min = -180, max = 180 } = {}) => {
+    const val = Math.round(v);
+    return `<div class="rot-field">`
+      + `<div class="num-row step-row rot-line"><span class="lb">${label}</span>`
+      + `<button type="button" class="step-btn" data-f="${f}" data-act="minus" data-step="${step}" title="−${step}">−</button>`
+      + `<input type="number" data-f="${f}" value="${val}" min="${min}" max="${max}" step="${step}">`
+      + `<button type="button" class="step-btn" data-f="${f}" data-act="plus" data-step="${step}" title="+${step}">+</button></div>`
+      + `<input type="range" class="rot-slider" data-f="${f}" min="${min}" max="${max}" step="${step}" value="${val}">`
+      + `</div>`;
+  };
+
+  // Строка с крупными ±. Кнопки ± проверяют пересечения (arrows/buttons
+  // блокируются), ручной ввод в поле — нет (правка «руками» позволяет править
+  // пересекающиеся объекты, как драг мышью/гизмо).
+  const stepRow = (label, f, v, { step = 1, min = -Infinity, max = Infinity, dec = 0, title = '' } = {}) => {
+    const minA = Number.isFinite(min) ? ` min="${min}"` : '';
+    const maxA = Number.isFinite(max) ? ` max="${max}"` : '';
+    const t = title ? ` title="${title}"` : '';
+    const val = dec ? v.toFixed(dec) : Math.round(v);
+    return `<div class="num-row step-row"><span class="lb">${label}</span>`
+      + `<button type="button" class="step-btn" data-f="${f}" data-act="minus" data-step="${step}"${t}>−</button>`
+      + `<input type="number" data-f="${f}" value="${val}" step="${step}"${minA}${maxA}${t}>`
+      + `<button type="button" class="step-btn" data-f="${f}" data-act="plus" data-step="${step}"${t}>+</button></div>`;
+  };
+
+  // текущий габарит в мм для поля размера
+  function curSizeMm(h, f) {
+    const p = h.prop;
+    if (f === 'sx') return p.sx * 1000;
+    if (f === 'sz') return p.sz * 1000;
+    if (f === 'h') return p.h * 1000;
+    if (f === 'dia') return p.r * 2 * 1000;
+    return p.hgt * 1000; // hgt
+  }
+
+  // dims (в метрах) для нового значения одного размера
+  function sizeDimsFromValue(h, f, m) {
+    const p = h.prop;
+    if (p.shape === 'box' || p.shape === 'wedge') {
+      return { sx: f === 'sx' ? m : p.sx, sz: f === 'sz' ? m : p.sz, h: f === 'h' ? m : p.h };
+    }
+    if (p.shape === 'ball') return { dia: m * 2 };
+    return { dia: f === 'dia' ? m * 2 : p.r * 2, hgt: f === 'hgt' ? m : p.hgt };
+  }
+
+  // OBB по текущему мешу и заданным размерам (для предпросмотра размера)
+  const _obbAxis = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  function obbDims(h, dims) {
+    const p = h.prop, m = h.mesh;
+    m.updateMatrixWorld(true);
+    let hx, hy, hz;
+    if (p.shape === 'box' || p.shape === 'wedge') {
+      hx = (dims?.sx ?? p.sx) / 2; hy = (dims?.h ?? p.h) / 2; hz = (dims?.sz ?? p.sz) / 2;
+    } else if (p.shape === 'ball') {
+      const r = dims?.dia != null ? dims.dia / 2 : (dims?.r ?? p.r);
+      hx = hy = hz = r;
+    } else {
+      const r = dims?.dia != null ? dims.dia / 2 : (dims?.r ?? p.r);
+      const hgt = dims?.hgt ?? p.hgt;
+      hx = hz = r; hy = hgt / 2;
+    }
+    const q = m.quaternion;
+    return {
+      c: m.position.clone(),
+      ax: [
+        _obbAxis[0].set(1, 0, 0).applyQuaternion(q).normalize(),
+        _obbAxis[1].set(0, 1, 0).applyQuaternion(q).normalize(),
+        _obbAxis[2].set(0, 0, 1).applyQuaternion(q).normalize(),
+      ],
+      he: [hx, hy, hz],
+    };
+  }
+
+  // Нужен ли рост размера в (dims) создать/углубить пересечение с соседями?
+  function sizeBlockedBy(h, dims) {
+    if (h.prop.ignore || h.prop.ignoreCollide) return false;
+    const A = obbDims(h, dims), B = obbDims(h, null);
+    const eps = 0.002;
+    for (const oh of handles) {
+      if (oh === h || oh.prop.hole || oh.prop.ignore || oh.prop.ignoreCollide) continue;
+      if (selSet.has(handles.indexOf(oh))) continue;
+      const gp = oh.prop.group, hp = h.prop.group;
+      if (gp && hp && gp === hp) continue;
+      const oldG = obbGap(B, obbOf(oh));
+      const newG = obbGap(A, obbOf(oh));
+      if (newG < (oldG > eps ? oldG + 1e-7 : eps)) return true;
+    }
+    return false;
+  }
+
+  // Кнопка ± в окне редактирования: движение/поворот/размер с проверкой
+  // пересечений; масса — без неё (геометрию не меняет). Возврат — применено.
+  function nudgePanelFieldMulti(f, delta) {
+    const members = [...selSet].filter((j) => handles[j]);
+    if (f === 'mass') {
+      const m = Math.max(0.01, Math.min(1000, handles[selected].prop.mass + delta));
+      for (const j of members) app.arena.setPropMass(handles[j], m);
+      app.arena.updateHolePhysics();
+      renderEdit(); save(); updCount(); return;
+    }
+    if (f === 'sx' || f === 'sz' || f === 'h' || f === 'dia' || f === 'hgt') {
+      const newMm = Math.max(10, Math.min(1000, curSizeMm(handles[selected], f) + delta));
+      for (const j of members) {
+        const hj = handles[j];
+        if (sizeBlockedBy(hj, sizeDimsFromValue(hj, f, newMm / 1000))) {
+          status2('мешает сосед — размер нельзя увеличить'); return;
+        }
+      }
+      for (const j of members) {
+        const hj = handles[j];
+        handles[j] = app.arena.resizeProp(hj, sizeDimsFromValue(hj, f, newMm / 1000));
+        settleAt(handles[j], handles[j].prop.x, handles[j].prop.z);
+      }
+      app.arena.updateHolePhysics();
+      reattachGizmo(); syncSizeHandles(); renderEdit(); save(); updCount();
+      return;
+    }
+  }
+
+  function nudgePanelField(f, delta) {
+    if (selSet.size > 1) {
+      if (!handles[selected] || !app.arena) return;
+      nudgePanelFieldMulti(f, delta); return;
+    }
+    if (selected < 0 || !handles[selected] || !app.arena) return;
+    const h = handles[selected], p = h.prop;
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    if (f === 'x' || f === 'z') {
+      const cur = (f === 'x' ? p.x : p.z) * 1000;
+      const v = clamp(cur + delta, -app.arena.sizeW * 500, app.arena.sizeW * 500);
+      const nx = f === 'x' ? v / 1000 : p.x;
+      const nz = f === 'z' ? v / 1000 : p.z;
+      if (nudgeBlocked(h, nx, nz)) { status2('мешает сосед — объект упёрся'); return; }
+      settleAt(h, nx, nz);
+      app.arena.updateHolePhysics();
+    } else if (f === 'elev') {
+      const cur = p.elev || 0;
+      const ne = Math.max(0, cur + delta / 1000);
+      if (moveElevBy(h, ne - cur)) { status2('мешает сосед — объект упёрся'); return; }
+      app.arena.updateHolePhysics();
+    } else if (f === 'rotX' || f === 'rotY' || f === 'rotZ') {
+      const ax = f.slice(3).toLowerCase();
+      const deg = clamp(h.mesh.rotation[ax] * R2D + delta, -180, 180);
+      if (rotateWithCollisionGuard(h, () => { h.mesh.rotation[ax] = deg * D2R; })) return;
+      app.arena.updateHolePhysics();
+    } else if (f === 'sx' || f === 'sz' || f === 'h' || f === 'dia' || f === 'hgt') {
+      const dims = sizeDimsFromValue(h, f, clamp(curSizeMm(h, f) + delta, 10, 1000) / 1000);
+      if (sizeBlockedBy(h, dims)) { status2('мешает сосед — размер нельзя увеличить'); return; }
+      handles[selected] = app.arena.resizeProp(h, dims);
+      settleAt(handles[selected], handles[selected].prop.x, handles[selected].prop.z);
+      app.arena.updateHolePhysics();
+      reattachGizmo();
+      syncSizeHandles();
+      updCount();
+    } else if (f === 'mass') {
+      app.arena.setPropMass(h, clamp(p.mass + delta, 0.01, 1000));
+      app.arena.updateHolePhysics(); // пересобрать вырезы с новой массой
+    } else return;
+    save();
+    syncEditFields();
+    syncSizeHandles();
+  }
 
   // Н33-5: ползунок поворота — живое вращение при тяге, но ОДИН шаг undo
   // на весь драг: снапшот «до» берём на старте, пока тянем — undoBatch
   // глушит pushSnapshot внутри save(), на 'change' батч закрывается.
   function wireRotRange(range) {
     let batching = false;
+    let overlap0 = false; // было ли пересечение до движения слайдера
     const apply = () => editField(range.dataset.f, range.value);
     const start = () => { if (!batching) { pushSnapshot(); batching = true; undoBatch = true; } };
-    range.addEventListener('pointerdown', start);
+    range.addEventListener('pointerdown', () => { overlap0 = penetratingNeighbor(handles[selected]); start(); });
+    range.addEventListener('keydown', () => { overlap0 = penetratingNeighbor(handles[selected]); });
     range.addEventListener('input', () => { start(); apply(); });
-    range.addEventListener('change', () => { batching = false; undoBatch = false; apply(); });
+    range.addEventListener('change', () => {
+      batching = false; undoBatch = false; apply();
+      // слайдер не откатывает — только предупреждаем о новом пересечении
+      if (!overlap0 && penetratingNeighbor(handles[selected])) {
+        status2('пересекает соседа — откат не выполнен');
+      }
+    });
+  }
+
+  // Обвязка окна редактирования: ввод полей, слайдеры поворотов, крупные ±
+  // и флаги Закрепить/Дырка/Игнорировать другие объекты
+  function bindPanelControls() {
+    el.aeBody.querySelectorAll('input, select').forEach((inp) => {
+      if (inp.type === 'range') { wireRotRange(inp); return; }
+      inp.addEventListener('change', () => {
+        const f = inp.dataset.f;
+        const wasOverlap = penetratingNeighbor(handles[selected]);
+        editField(f, inp.type === 'checkbox' ? inp.checked : inp.value);
+        // ручной ввод — без отката; только новое пересечение сообщаем в статусе
+        if (selSet.size === 1 && GEO_EDIT_FIELDS.has(f) && !wasOverlap
+          && penetratingNeighbor(handles[selected])) {
+          status2('пересекает соседа — откат не выполнен');
+        }
+      });
+    });
+    el.aeBody.querySelectorAll('.step-btn').forEach((btn) => {
+      btn.addEventListener('click', () => nudgePanelField(btn.dataset.f, parseFloat(btn.dataset.step) * (btn.dataset.act === 'plus' ? 1 : -1)));
+    });
+    el.aeBody.querySelectorAll('.flag-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (selected < 0 || !handles[selected]) return;
+        const f = btn.dataset.f;
+        const h = handles[selected];
+        const cur = f === 'pinned' ? h.prop.pinned : f === 'hole' ? h.prop.hole : h.prop.ignoreCollide;
+        editField(f, !cur);
+        renderEdit();
+      });
+    });
+    const texBtn = el.aeBody.querySelector('#ae-tex');
+    if (texBtn) texBtn.addEventListener('click', () => el.texfile.click());
   }
 
   // ── Н10-2: постоянные группы (объединение объектов) ──
@@ -1536,7 +1701,7 @@ export function createArenaEditor({ app }) {
     if (idxs.length < 2) return;
     const gid = newGid();
     for (const j of idxs) handles[j].prop.group = gid; // Н13-2: призрак дырки больше не прячем
-    if (app.arena) app.arena.syncCutStencil(); // Н18-1: дырка группы — невидимый резак
+    if (app.arena) app.arena.updateHolePhysics(); // Н18-1: дырка группы — невидимый резак + пересборка вырезов
     save();
     renderEdit();
     status2('объединено: ' + idxs.length + ' — клик по любому выделяет всю группу');
@@ -1547,7 +1712,7 @@ export function createArenaEditor({ app }) {
     if (!gid) return;
     const members = groupMembersOf(gid);
     for (const j of members) delete handles[j].prop.group;
-    if (app.arena) app.arena.syncCutStencil(); // Н18-1: разгруппированная дырка снова видима
+    if (app.arena) app.arena.updateHolePhysics(); // Н18-1: разгруппированная дырка снова видима и режет всё
     save();
     renderEdit();
     status2('группа разобрана');
@@ -1700,17 +1865,22 @@ export function createArenaEditor({ app }) {
       if (sameShape) {
         const mm = (v) => Math.round(v * 1000);
         if (p.shape === 'box' || p.shape === 'wedge') {
-          mhtml += numRow('Ширина, мм', 'sx', mm(p.sx), 5, 62, 1000);
-          mhtml += numRow('Глубина, мм', 'sz', mm(p.sz), 5, 62, 1000);
-          mhtml += numRow('Высота, мм', 'h', mm(p.h), 5, 62, 1000);
+          mhtml += stepRow('Ширина, мм', 'sx', mm(p.sx), { step: 5, min: 10, max: 1000 });
+          mhtml += stepRow('Глубина, мм', 'sz', mm(p.sz), { step: 5, min: 10, max: 1000 });
+          mhtml += stepRow('Высота, мм', 'h', mm(p.h), { step: 5, min: 10, max: 1000 });
         } else if (p.shape === 'ball') {
-          mhtml += numRow('⌀, мм', 'dia', mm(p.r * 2), 5, 62, 1000);
+          mhtml += stepRow('⌀, мм', 'dia', mm(p.r * 2), { step: 5, min: 10, max: 1000 });
         } else { // cyl / cone
-          mhtml += numRow('⌀, мм', 'dia', mm(p.r * 2), 5, 62, 1000);
-          mhtml += numRow('Высота, мм', 'hgt', mm(p.hgt), 5, 62, 1000);
+          mhtml += stepRow('⌀, мм', 'dia', mm(p.r * 2), { step: 5, min: 10, max: 1000 });
+          mhtml += stepRow('Высота, мм', 'hgt', mm(p.hgt), { step: 5, min: 10, max: 1000 });
         }
+        mhtml += stepRow('Масса, кг', 'mass', p.mass, { step: 0.05, min: 0.01, max: 1000, dec: 2 });
         mhtml += `<div class="num-row"><span class="lb">Цвет</span><input type="color" data-f="color" value="#${(p.color || 0x888888).toString(16).padStart(6, '0')}" style="width:40px;height:26px;padding:0"></div>`;
-        mhtml += `<div class="num-row"><span class="lb">Закреплено</span><input type="checkbox" data-f="pinned" ${p.pinned ? 'checked' : ''}></div>`;
+        mhtml += `<div class="flag-row">
+          <button type="button" class="flag-btn${p.pinned ? ' active' : ''}" data-f="pinned" aria-pressed="${!!p.pinned}" title="Закрепить все выбранные">Закрепить</button>
+          <button type="button" class="flag-btn${p.hole ? ' active' : ''}" data-f="hole" aria-pressed="${!!p.hole}" title="Дырка: сделать все выбранные вырезанием">Дырка</button>
+          <button type="button" class="flag-btn${p.ignoreCollide ? ' active' : ''}" data-f="ignoreCollide" aria-pressed="${!!p.ignoreCollide}" title="Игнорировать другие объекты: все выбранные не сталкиваются с роботом и пропами, но остаются на полу">Игнорировать другие объекты</button>
+        </div>`;
         el.aeTitle.title = 'Правки применятся ко всем выбранным; позиция у каждого своя';
       } else {
         el.aeTitle.title = 'Типы различаются — общих размеров нет';
@@ -1721,69 +1891,60 @@ export function createArenaEditor({ app }) {
       showAnimated(editWin);
       revealPanel(editWin);
       groupBtnsSync();
-      el.aeBody.querySelectorAll('input, select').forEach((inp) => {
-        if (inp.type === 'range') { wireRotRange(inp); return; }
-        inp.addEventListener('change', () => editField(inp.dataset.f, inp.type === 'checkbox' ? inp.checked : inp.value));
-      });
+      bindPanelControls();
       return;
     }
     el.aeTitle.textContent = (SHAPE_NAME[p.shape] || 'Объект')
       + (gid.length >= 2 ? ' · группа ' + gid.length : '');
     el.aeTitle.title = 'Объект можно тащить по полю; двойной клик — гизмо (перенос / поворот / размер)';
     let html = '';
-    // XYZ относительно центра арены (просьба 9) — в миллиметрах
-    html += numRow('X, мм', 'x', Math.round(p.x * 1000), 5);
-    html += numRow('Z, мм', 'z', Math.round(p.z * 1000), 5);
-    html += numRow('Низ (Y), мм', 'elev', Math.round((p.elev || 0) * 1000), 5);
-    // Н33-5: повороты — число + ползунок под ним, по ячейке на ось
-    html += `<div class="num-row rot-row"><span class="lb">Поворот ° (X·Y·Z)</span>${['rotX', 'rotY', 'rotZ'].map((f) => `
-      <span class="rot-cell">
-        <input type="number" data-f="${f}" value="${+(h.mesh.rotation[f.slice(3).toLowerCase()] * R2D).toFixed(0)}" step="5" title="Поворот вокруг ${f.slice(3)}, °">
-        <input type="range" data-f="${f}" min="-180" max="180" step="5" value="${+(h.mesh.rotation[f.slice(3).toLowerCase()] * R2D).toFixed(0)}" title="Поворот вокруг ${f.slice(3)}, °">
-      </span>`).join('')}</div>`;
+    // Координаты X/Y/Z и размеры — крупные ± по бокам поля (ручной ввод
+    // не блокируется). Y — высота низа объекта (то, что раньше было «Низ (Y)»).
+    html += stepRow('X, мм', 'x', Math.round(p.x * 1000), { step: 5, min: -app.arena.sizeW * 500, max: app.arena.sizeW * 500 });
+    html += stepRow('Y, мм', 'elev', Math.round((p.elev || 0) * 1000), { step: 5, min: 0, max: 1500, title: 'Высота низа объекта, мм' });
+    html += stepRow('Z, мм', 'z', Math.round(p.z * 1000), { step: 5, min: -app.arena.sizeD * 500, max: app.arena.sizeD * 500 });
+    html += rotRow('Поворот X, °', 'rotX', +(h.mesh.rotation.x * R2D).toFixed(0));
+    html += rotRow('Поворот Y, °', 'rotY', +(h.mesh.rotation.y * R2D).toFixed(0));
+    html += rotRow('Поворот Z, °', 'rotZ', +(h.mesh.rotation.z * R2D).toFixed(0));
     // размеры
     const mm = (v) => Math.round(v * 1000);
     if (p.shape === 'box') {
-      html += numRow('Ширина, мм', 'sx', mm(p.sx), 5, 62, 1000);
-      html += numRow('Глубина, мм', 'sz', mm(p.sz), 5, 62, 1000);
-      html += numRow('Высота, мм', 'h', mm(p.h), 5, 62, 1000);
+      html += stepRow('Ширина, мм', 'sx', mm(p.sx), { step: 5, min: 10, max: 1000 });
+      html += stepRow('Глубина, мм', 'sz', mm(p.sz), { step: 5, min: 10, max: 1000 });
+      html += stepRow('Высота, мм', 'h', mm(p.h), { step: 5, min: 10, max: 1000 });
     } else if (p.shape === 'ball') {
-      html += numRow('⌀, мм', 'dia', mm(p.r * 2), 5, 62, 1000);
+      html += stepRow('⌀, мм', 'dia', mm(p.r * 2), { step: 5, min: 10, max: 1000 });
     } else { // cyl / cone
-      html += numRow('⌀, мм', 'dia', mm(p.r * 2), 5, 62, 1000);
-      html += numRow('Высота, мм', 'hgt', mm(p.hgt), 5, 62, 1000);
+      html += stepRow('⌀, мм', 'dia', mm(p.r * 2), { step: 5, min: 10, max: 1000 });
+      html += stepRow('Высота, мм', 'hgt', mm(p.hgt), { step: 5, min: 10, max: 1000 });
     }
-    html += `<div class="num-row"><span class="lb">Цвет</span><input type="color" data-f="color" value="#${(p.color || 0x888888).toString(16).padStart(6, '0')}" style="width:40px;height:26px;padding:0"></div>`;
-    html += `<div class="num-row"><span class="lb">Закреплено</span><input type="checkbox" data-f="pinned" ${p.pinned ? 'checked' : ''}></div>`;
-    // Н9-2: «дырка» — объём-вырез: сквозь пересекаемые объекты появляется проём
-    html += `<div class="num-row"><span class="lb">Дырка (вырез)</span><input type="checkbox" data-f="hole" ${p.hole ? 'checked' : ''} title="Объект становится вырезом: в пересечённых им объектах появляется сквозной проём"></div>`;
+    html += plainRow('Масса, кг', 'mass', p.mass, { step: 0.05, min: 0.01, max: 1000, w: 96 });
+    html += colorRow('Цвет', 'color', '#' + (p.color || 0x888888).toString(16).padStart(6, '0'));
+    // Три крупные переключателя флагов; .active — включено.
+    html += `<div class="flag-row">
+      <button type="button" class="flag-btn${p.pinned ? ' active' : ''}" data-f="pinned" aria-pressed="${!!p.pinned}" title="Закрепить объект: он не падает и его не двигает физика">Закрепить</button>
+      <button type="button" class="flag-btn${p.hole ? ' active' : ''}" data-f="hole" aria-pressed="${!!p.hole}" title="Дырка: в пересекаемых объектах появляется сквозной проём">Дырка</button>
+      <button type="button" class="flag-btn${p.ignoreCollide ? ' active' : ''}" data-f="ignoreCollide" aria-pressed="${!!p.ignoreCollide}" title="Игнорировать другие объекты: не сталкивается с роботом и пропами, но остаётся на полу">Игнорировать другие объекты</button>
+    </div>`;
     html += `<div class="ap-row">
       <button id="ae-tex">${bi('image')} Текстура…</button>
-      <button id="ae-texoff" ${p.tex ? '' : 'disabled'}>${bi('reset')} Сбросить</button>
     </div>`;
     el.aeBody.innerHTML = html;
     // Н18-1 (частичный откат Н17-1): у НЕсгруппированной дырки поля позиции
     // и поворота активны — её можно двигать. Сгруппированная — блокированы
-    // (двигается только с группой); размер/цвет/сброс доступны обеим.
-    if (p.hole && p.group) el.aeBody.querySelectorAll('input[data-f="x"],input[data-f="z"],input[data-f="elev"],input[data-f="rotX"],input[data-f="rotY"],input[data-f="rotZ"]').forEach((inp) => { inp.disabled = true; });
+    // (двигается только с группой); размер/цвет/масса/флаги доступны обеим.
+    if (p.hole && p.group) {
+      el.aeBody.querySelectorAll(
+        'input[data-f="x"],input[data-f="z"],input[data-f="elev"],input[data-f="rotX"],input[data-f="rotY"],input[data-f="rotZ"],'
+        + '.step-btn[data-f="x"],.step-btn[data-f="z"],.step-btn[data-f="elev"],.step-btn[data-f="rotX"],.step-btn[data-f="rotY"],.step-btn[data-f="rotZ"]',
+      ).forEach((inp) => { inp.disabled = true; });
+    }
     el.aeDel.disabled = false;
     ensureTab(addPop);
     showAnimated(editWin);
     revealPanel(editWin);
     groupBtnsSync(); // Н10-2: показываем «Объединить»/«Разгруппировать» по ситуации
-    el.aeBody.querySelectorAll('input, select').forEach((inp) => {
-      if (inp.type === 'range') { wireRotRange(inp); return; } // Н33-5: ползунок поворота
-      inp.addEventListener('change', () => editField(inp.dataset.f, inp.type === 'checkbox' ? inp.checked : inp.value));
-    });
-    const texBtn = el.aeBody.querySelector('#ae-tex');
-    const texOffBtn = el.aeBody.querySelector('#ae-texoff');
-    if (texBtn) texBtn.addEventListener('click', () => el.texfile.click());
-    if (texOffBtn) texOffBtn.addEventListener('click', () => {
-      if (selected < 0 || !app.arena) return;
-      app.arena.clearObjTexture(handles[selected]);
-      renderEdit();
-      save();
-    });
+    bindPanelControls();
   }
 
   // обновить числа в открытом окне (после стрелок/гизмо) — без пересоздания
@@ -1805,6 +1966,22 @@ export function createArenaEditor({ app }) {
     setV('rotX', +(h.mesh.rotation.x * R2D).toFixed(0));
     setV('rotY', +(h.mesh.rotation.y * R2D).toFixed(0));
     setV('rotZ', +(h.mesh.rotation.z * R2D).toFixed(0));
+    setV('mass', p.mass);
+    // габариты (в мм) — чтобы ± кнопки и ввод показывали актуальные значения
+    setV('sx', Math.round((p.sx || 0) * 1000));
+    setV('sz', Math.round((p.sz || 0) * 1000));
+    setV('h', Math.round((p.h || 0) * 1000));
+    setV('dia', Math.round((p.r || 0) * 2000));
+    setV('hgt', Math.round((p.hgt || 0) * 1000));
+    // флаги Закрепить/Дырка/Игнорировать другие объекты — актуальные состояния
+    el.aeBody.querySelectorAll('.flag-btn').forEach((b) => {
+      const f = b.dataset.f;
+      const on = f === 'pinned' ? p.pinned : f === 'hole' ? p.hole : p.ignoreCollide;
+      const label = f === 'pinned' ? 'Закрепить' : f === 'hole' ? 'Дырка' : 'Игнорировать другие объекты';
+      b.classList.toggle('active', !!on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.textContent = label;
+    });
   }
 
   // запись поля из окна редактирования
@@ -1822,6 +1999,26 @@ export function createArenaEditor({ app }) {
         for (const j of members) app.arena.setObjColor(handles[j], parseInt(v.slice(1), 16));
       } else if (f === 'pinned') {
         for (const j of members) app.arena.setPinned(handles[j], !!v);
+      } else if (f === 'mass') {
+        const m = num(0.01, 0.01, 1000);
+        for (const j of members) app.arena.setPropMass(handles[j], m);
+        app.arena.updateHolePhysics();
+        renderEdit(); save(); updCount(); return;
+      } else if (f === 'ignoreCollide') {
+        for (const j of members) app.arena.setIgnoreCollide(handles[j], !!v);
+        app.arena.updateHolePhysics();
+        renderEdit(); save(); updCount(); return;
+      } else if (f === 'ignore') {
+        for (const j of members) app.arena.setIgnore(handles[j], !!v);
+        app.arena.updateHolePhysics();
+        renderEdit(); save(); updCount(); return;
+      } else if (f === 'hole') {
+        for (const j of members) {
+          handles[j].prop.hole = !!v;
+          handles[j] = app.arena.resizeProp(handles[j], {});
+        }
+        app.arena.updateHolePhysics();
+        reattachGizmo(); syncSizeHandles(); renderEdit(); save(); updCount(); return;
       } else if (f === 'sx' || f === 'sz' || f === 'h' || f === 'dia' || f === 'hgt') {
         const m = num(10, 10, 1000) / 1000; // ПН9-4: объекты до 1000 мм
         const p0 = handles[selected].prop;
@@ -1878,6 +2075,15 @@ export function createArenaEditor({ app }) {
       app.arena.setObjColor(h, parseInt(v.slice(1), 16));
     } else if (f === 'pinned') {
       app.arena.setPinned(h, !!v);
+    } else if (f === 'mass') {
+      app.arena.setPropMass(h, num(0.01, 0.01, 1000));
+      app.arena.updateHolePhysics(); // пересобрать вырезы с новой массой
+    } else if (f === 'ignoreCollide') {
+      app.arena.setIgnoreCollide(h, !!v);
+      app.arena.updateHolePhysics();
+    } else if (f === 'ignore') {
+      app.arena.setIgnore(h, !!v);
+      app.arena.updateHolePhysics();
     } else if (f === 'hole') {
       // Н9-2: переключение «дырка ↔ сплошной» — пересоздаём объект (меш и тело
       // строятся по-разному), затем пересчитываем вырезы в соседних боксах
@@ -1943,6 +2149,7 @@ export function createArenaEditor({ app }) {
       shape: p.shape, x, z, sx: p.sx, sz: p.sz, h: p.h, r: p.r, hgt: p.hgt,
       color: p.color, wall: p.wall, pinned: p.pinned, hole: !!p.hole,
       rotX: p.rotX || 0, rotY: p.rotY || 0, rotZ: p.rotZ || 0, elev: p.elev || 0,
+      mass: p.mass, ignore: !!p.ignore, ignoreCollide: !!p.ignoreCollide,
     });
     handles.push(nh);
     // рисунок с оригинала: живой канвас клонируем, иначе — dataURL + штатное восстановление
@@ -2098,6 +2305,9 @@ export function createArenaEditor({ app }) {
         rotX: rx, rotY: ry, rotZ: rz,
         elev: +(p.elev || 0).toFixed(3), tex: p.tex || undefined,
         manualElev: p.manualElev || undefined, // Н23-3: ручная высота переживает сохранение
+        mass: Number.isFinite(p.mass) ? p.mass : undefined, // этап 4: масса в сохранении
+        ignore: p.ignore || undefined, // этап 4: «игнор коллизий»
+        ignoreCollide: !!p.ignoreCollide, // «только пол»
         group: p.group || undefined, // Н10-2: группа переживает перезагрузку
       };
     });
@@ -2880,6 +3090,9 @@ export function createArenaEditor({ app }) {
       wall: !!p.wall,
       pinned: p.pinned !== false,
       hole: !!p.hole, // Н9-2
+      mass: Number.isFinite(+p.mass) ? Math.max(0.01, Math.min(1000, +p.mass)) : undefined,
+      ignore: !!p.ignore,
+      ignoreCollide: !!p.ignoreCollide,
       tex: (typeof p.tex === 'string' && p.tex.startsWith('data:image')) ? p.tex : undefined,
       group: (typeof p.group === 'string' && p.group.length < 24) ? p.group : undefined, // Н10-2
     };
@@ -3229,11 +3442,8 @@ export function createArenaEditor({ app }) {
             .map((j) => ({ h: handles[j], x: handles[j].prop.x, z: handles[j].prop.z, elev: handles[j].prop.elev || 0 })),
         }
         : null;
-      dragGuard = collidePairsFor(selSet.size ? selSet : new Set([h]));
-      dragPos = [...(selSet.size ? selSet : new Set([selected]))].filter((j) => handles[j]).map((j) => {
-        const mh = handles[j];
-        return { h: mh, x: mh.prop.x, z: mh.prop.z, elev: mh.prop.elev || 0 };
-      });
+      // базовый фон для предупреждения: если пересекали уже до драга — не шумим
+      dragOverlap0 = penetratingNeighbor(handles[selected]);
       dragging = true;
     }
     try { canvasEl().setPointerCapture(e.pointerId); } catch { /* синтетика */ }
@@ -3644,11 +3854,6 @@ export function createArenaEditor({ app }) {
       const dE = (h.prop.elev || 0) - (groupSnap.base.elev || 0);
       for (const gm of groupSnap.members) settleAt(gm.h, gm.x + dx, gm.z + dz, gm.elev + dE);
     }
-    // Пересечение с соседом: откатываем выделенных на последнюю допустимую позицию.
-    if (dragGuard && collisionNow(dragGuard)) {
-      if (dragPos) for (const s of dragPos) app.arena.moveProp(s.h, s.x, s.z, s.elev);
-      status2('мешает сосед — объект упёрся');
-    }
     syncEditFields();
   }
 
@@ -3727,9 +3932,12 @@ export function createArenaEditor({ app }) {
       dragging = false;
       lockAxis = null;
       groupSnap = null;
-      dragGuard = null; dragPos = null;
       if (app.arena) app.arena.updateHolePhysics();
       save();
+      // драг мышкой не откатывает — если пересечение появилось, предупредим
+      if (!dragOverlap0 && penetratingNeighbor(handles[selected])) {
+        status2('пересекает соседа — откат не выполнен');
+      }
     }
   }
 
@@ -3923,6 +4131,7 @@ export function createArenaEditor({ app }) {
   // нет. Дырки, выделенные (едут вместе), своя группа и «игнор. коллизии»
   // не мешают.
   function nudgeBlocked(h, nx, nz, ny) {
+    if (h.prop.ignore || h.prop.ignoreCollide) return false; // «игнор» не сталкивается — проходит куда угодно
     const m = h.mesh;
     const ox = m.position.x, oy = m.position.y, oz = m.position.z;
     m.updateMatrixWorld(true);
@@ -3934,7 +4143,7 @@ export function createArenaEditor({ app }) {
     m.position.x = ox; m.position.y = oy; m.position.z = oz;
     m.updateMatrixWorld(true);
     for (const oh of handles) {
-      if (oh === h || oh.prop.hole) continue;
+      if (oh === h || oh.prop.hole || oh.prop.ignore || oh.prop.ignoreCollide) continue;
       if (selSet.has(handles.indexOf(oh))) continue;
       const gp = oh.prop.group, hp = h.prop.group;
       if (gp && hp && gp === hp) continue;
@@ -3944,6 +4153,37 @@ export function createArenaEditor({ app }) {
     return false;
   }
 
+  // Предупреждение (НЕ откат): мышь/гизмо/слайдеры/ручной ввод пересечения
+  // не блокируют, но полезно показать в статусе, что объект глубоко задел
+  // соседа. Контакт «встык» (gap ~0) не считается, ignoreCollide — пропуск.
+  const _penD = new THREE.Vector3(), _penC = new THREE.Vector3(), _penL = [0, 0, 0];
+  // Проникание сферы в OBB (для шаров OBB-куб дал бы ложные срабатывания у стен)
+  function spherePenetration(s, o, r) {
+    _penD.subVectors(s.c, o.c);
+    for (let i = 0; i < 3; i++) _penL[i] = THREE.MathUtils.clamp(_penD.dot(o.ax[i]), -o.he[i], o.he[i]);
+    _penC.copy(o.c);
+    for (let i = 0; i < 3; i++) _penC.addScaledVector(o.ax[i], _penL[i]);
+    return s.c.distanceTo(_penC) - r;
+  }
+  function penetratingNeighbor(h) {
+    if (!h || !app.arena || h.prop.ignoreCollide) return false;
+    const A = obbOf(h);
+    const hBall = h.prop.shape === 'ball';
+    for (const oh of handles) {
+      if (oh === h || oh.prop.hole || oh.prop.ignore || oh.prop.ignoreCollide) continue;
+      if (selSet.has(handles.indexOf(oh))) continue;
+      const gp = oh.prop.group, hp = h.prop.group;
+      if (gp && hp && gp === hp) continue;
+      const B = obbOf(oh);
+      let pen;
+      if (hBall && oh.prop.shape === 'ball') pen = A.c.distanceTo(B.c) - (h.prop.r + oh.prop.r);
+      else if (hBall) pen = spherePenetration(A, B, h.prop.r);
+      else if (oh.prop.shape === 'ball') pen = spherePenetration(B, A, oh.prop.r);
+      else pen = obbGap(A, B);
+      if (pen < -0.001) return true;
+    }
+    return false;
+  }
   // Н28-1: вертикальный сдвиг стрелками — elev вручную (как драг по Y-стрелке
   // гизмо), в пол не утопить, сквозь соседей не пройти. Возвращает true,
   // если ход заблокирован соседями.
@@ -4096,6 +4336,7 @@ export function createArenaEditor({ app }) {
       if (!dsx && !dsz && !dh) return;
       dims = { sx: snap10(st.x * 2 + dsx), sz: snap10(st.z * 2 + dsz), h: snap10(st.y * 2 + dh) };
     }
+    if (sizeBlockedBy(h, dims)) { status2('мешает сосед — размер нельзя увеличить'); return; }
     handles[selected] = app.arena.resizeProp(h, dims); // точная пересборка — как в endSizeDrag
     settleAt(handles[selected], handles[selected].prop.x, handles[selected].prop.z);
     app.arena.updateHolePhysics();
@@ -4136,6 +4377,7 @@ export function createArenaEditor({ app }) {
             shape: p.shape, sx: p.sx, sz: p.sz, h: p.h, r: p.r, hgt: p.hgt,
             color: p.color, wall: p.wall, pinned: p.pinned, hole: !!p.hole,
             rotX: p.rotX || 0, rotY: p.rotY || 0, rotZ: p.rotZ || 0, elev: p.elev || 0,
+            mass: p.mass, ignore: !!p.ignore, ignoreCollide: !!p.ignoreCollide,
             group: p.group || null, // Н10-2: группа копируется вместе с объектами
           },
           dx: p.x - anchor.x, dz: p.z - anchor.z,

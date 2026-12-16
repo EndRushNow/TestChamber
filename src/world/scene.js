@@ -24,19 +24,25 @@ export class SceneRig {
     const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x2b2620, 0.9);
     this.scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff2e0, 2.2);
-    sun.position.set(3, 6, 2);
+    // Солнце фиксируется в мире (не едет за камерой): при обороте камеры
+    // shadow-фрустум всегда накрывает арену и тени не «ездят»/не искажаются.
+    sun.position.set(9, 16, 7);
+    sun.target.position.set(0, 0, 0);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    // ПН10-1: фрустум ±3.5 покрывал только центр — на поле 8×8 тени у краёв
-    // пропадали/появлялись при движении. 8×8 → полудиагональ 5.7 м, берём с запасом.
-    sun.shadow.camera.left = -6.5;
-    sun.shadow.camera.right = 6.5;
-    sun.shadow.camera.top = 6.5;
-    sun.shadow.camera.bottom = -6.5;
-    sun.shadow.camera.far = 26;
+    // Максимальная арена 8×8 (полудиагональ ≈ 5.7 м) + робот и объекты:
+    // фрустум ±9 с запасом, near/far покрывают дистанцию свет→сцена (~17–24 м).
+    sun.shadow.camera.left = -9;
+    sun.shadow.camera.right = 9;
+    sun.shadow.camera.top = 9;
+    sun.shadow.camera.bottom = -9;
+    sun.shadow.camera.near = 4;
+    sun.shadow.camera.far = 40;
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.02; // убирает полосы-«акне» на освещённых гранях бортов/объектов
     this.scene.add(sun);
+    // Цель обязана быть в графе сцены, иначе её matrixWorld не обновляется.
+    this.scene.add(sun.target);
     this.sun = sun;
 
     // Камера
@@ -52,7 +58,9 @@ export class SceneRig {
       minPitch: 0.08,
       maxPitch: 1.45,
       minDist: 0.4,
-      maxDist: 9,
+      // Максимальная дистанция — с запасом под самое большое поле 8×8
+      // (полудиагональ ≈ 11.3 м) и стартовый кадр, вписывающий поле целиком.
+      maxDist: 16,
     };
     this.mode = 'orbit'; // orbit | follow | top
     this.followRobot = null;
@@ -335,7 +343,6 @@ export class SceneRig {
       this.camera.position.copy(cp);
       this.camera.lookAt(o.target);
     }
-    this.sun.position.set(this.camera.position.x + 3, 6, this.camera.position.z + 2);
   }
 
   render() {

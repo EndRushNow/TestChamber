@@ -370,9 +370,11 @@
   #tele-cfg:hover { color: var(--text); background: var(--bg4); }
   #tele-cfg.active { color: var(--accent); }
   #tele-chpop {
-    position: absolute; bottom: calc(100% + 8px); right: 0; width: 190px;
+    position: fixed; left: 0; top: 0; right: auto; bottom: auto;
+    width: 190px; max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px); overflow: auto;
     background: var(--panel); border: 1px solid var(--line); border-radius: 11px;
-    padding: 8px 11px; box-shadow: var(--shadow); pointer-events: auto; z-index: 6;
+    padding: 8px 11px; box-shadow: var(--shadow); pointer-events: auto; z-index: 80;
     animation: popIn .16s ease-out;
   }
   #tele-chpop.closing { animation: popOut .14s ease-in forwards; }
@@ -499,6 +501,39 @@
   .num-row input[type=color] { width: 40px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
   .num-row input[type=checkbox] { width: 16px; height: 16px; }
   .num-row .ax { font-size: 11px; color: var(--muted); opacity: .8; }
+  /* Окно редактирования: крупные ± по бокам поля, поле без кнопок и слайдеры */
+  .num-row.step-row { gap: 5px; }
+  .num-row.step-row .lb { flex: 0 1 auto; min-width: 0; font-size: 12px; }
+  .num-row.step-row input[type=number] { width: 64px; height: 38px; font-size: 14px; text-align: center; }
+  .step-btn {
+    width: 40px; height: 40px; flex: none; padding: 0; line-height: 1;
+    font-size: 20px; font-weight: 600; color: var(--text);
+    background: var(--bg4); border: 1px solid var(--line); border-radius: 9px;
+    cursor: pointer; display: inline-grid; place-items: center;
+  }
+  .step-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .step-btn:disabled { opacity: .35; cursor: default; }
+  /* Поле без кнопок (масса) и простое поле цвета */
+  .num-row.plain-row input[type=number] { width: 96px; height: 38px; font-size: 14px; text-align: center; }
+  .num-row.color-row input[type=color] { width: 56px; height: 38px; }
+  /* Поворот: ±, число и большой слайдер под ним */
+  .rot-field { margin: 8px 0; }
+  .rot-field .rot-line { margin: 0 0 4px; }
+  .rot-slider {
+    display: block; width: 100%; height: 32px; margin: 0;
+    accent-color: var(--accent); cursor: pointer;
+  }
+  .rot-slider:disabled { opacity: .35; cursor: default; }
+  /* Три крупные переключателя флагов; .active — включено */
+  .flag-row { display: flex; flex-direction: column; gap: 6px; margin: 9px 0; }
+  .flag-btn {
+    width: 100%; height: 38px; padding: 0 8px;
+    font-size: 12.5px; font-weight: 600; color: var(--muted);
+    background: var(--bg3); border: 1px solid var(--line); border-radius: 9px;
+    cursor: pointer; white-space: nowrap;
+  }
+  .flag-btn:hover { border-color: var(--accent); color: var(--text); }
+  .flag-btn.active { color: #0b1015; background: var(--accent); border-color: var(--accent); }
   .num-row select {
     height: 26px; font: inherit; font-size: 12px;
     background: var(--bg3); border: 1px solid var(--line); border-radius: 7px;
@@ -601,12 +636,7 @@
   #serial-log .sys { color: var(--muted); }
   #serial-log .err { color: var(--danger); }
 
-  /* ── Оверлеи ── */
-  .overlay { position: fixed; inset: 0; background: rgba(5, 8, 12, .62); backdrop-filter: blur(3px); display: none; align-items: center; justify-content: center; z-index: 50; }
-  .overlay.open { display: flex; animation: overlayIn .18s ease-out; }
-  .overlay.closing { animation: overlayOut .16s ease-in forwards; }
-  .overlay.open .modal { animation: modalIn .22s cubic-bezier(.2, .8, .2, 1); }
-  .overlay.closing .modal { animation: modalOut .16s ease-in forwards; }
+  /* ── Оверлеи-модалки ── */
   .modal {
     background: var(--bg2); border: 1px solid var(--line2); border-radius: 16px;
     width: min(860px, 92vw); max-height: 88vh; overflow: auto; padding: 20px 24px;
@@ -642,18 +672,13 @@
   .hint { color: var(--muted); font-size: 12px; }
 
   /* ════════════════════════════════════════════════════════════════════
-     Аккаунт: оверлей входа / регистрации / профиля
+     Аккаунт: окно входа / регистрации / профиля (фиксированного размера,
+     не перекрывает другие окна — раскладка прижимает его в свободное место)
      ════════════════════════════════════════════════════════════════════ */
-  .account-modal { width: min(900px, 94vw); padding: 0; overflow: hidden; }
-  .account-modal::before { display: none; }
-  .ac-close {
-    position: absolute; top: 12px; right: 14px; z-index: 5; width: 28px; height: 28px;
-    padding: 0; border-radius: 4px; display: grid; place-items: center; font-size: 14px;
-    background: var(--bg3); border: 1px solid var(--line); color: var(--text);
+  .ac-grid {
+    display: grid; grid-template-columns: 308px 1fr; grid-template-rows: minmax(0, 1fr);
+    flex: 1 1 auto; min-height: 0;
   }
-  .ac-close:hover { background: var(--bg4); border-color: var(--line2); }
-  .ac-close svg { width: 16px; height: 16px; display: block; }
-  .ac-grid { display: grid; grid-template-columns: 308px 1fr; min-height: 500px; }
   .ac-brand {
     position: relative; padding: 34px 28px; color: #eef7ea; overflow: hidden;
     display: flex; flex-direction: column; gap: 16px;
@@ -684,7 +709,7 @@
   }
   .ac-brand-foot { margin-top: auto; font-size: 11.5px; color: rgba(238, 247, 234, .65); position: relative; }
 
-  .ac-main { padding: 30px 32px; background: var(--bg2); overflow-y: auto; max-height: 88vh; }
+  .ac-main { padding: 30px 32px; background: var(--bg2); overflow-y: auto; max-height: none; min-height: 0; }
   .ac-tabs { display: flex; gap: 5px; background: var(--bg3); padding: 5px; border-radius: 12px; margin-bottom: 20px; border: 1px solid var(--line); }
   .ac-tabs button {
     flex: 1; height: 28px; border: none; background: none; border-radius: 8px;
@@ -784,7 +809,7 @@
   .add-card, .plate, .chip, .ac-role-pick button { border-radius: 14px; }
   .atab > .atab-head { border-radius: 14px 14px 0 0; padding: 8px 14px; }
   .dd-opt { border-radius: 10px; }
-  .pop-x, #tele-cfg, .ac-close, .modal h3 span.x { border-radius: 50%; }
+  .pop-x, #tele-cfg, .modal h3 span.x { border-radius: 50%; }
   .num-row input[type=number], .num-row select { border-radius: 10px; }
   button, select {
     transition: border-color .18s ease, background .18s ease, color .18s ease,
@@ -903,8 +928,8 @@
     width: 480px; max-width: 92vw; /* модалки чуть шире */
   }
   .modal::before { background: linear-gradient(90deg, var(--accent), var(--accent2)); opacity: 1; }
-  .overlay { background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
-  [data-theme="light"] .overlay { background: rgba(18, 18, 18, .28); }
+  /* Поповер каналов телеметрии — узкий, а не шириной панели 320px */
+  #tele-chpop { width: 190px; }
   .ac-main {
     background:
       radial-gradient(var(--dot) 1px, transparent 1.5px),
@@ -1071,7 +1096,11 @@
     border-radius: 0 0 14px 0; pointer-events: auto;
   }
   .win-resize:hover { opacity: 1; background: linear-gradient(135deg, transparent 50%, var(--accent) 50%, var(--accent) 60%, transparent 60%); }
-  .win.minimized .win-resize { display: none; }
+  .win.minimized .win-resize,
+  .win.minimized .win-resize-n, .win.minimized .win-resize-s,
+  .win.minimized .win-resize-e, .win.minimized .win-resize-w,
+  .win.minimized .win-resize-ne, .win.minimized .win-resize-nw,
+  .win.minimized .win-resize-se, .win.minimized .win-resize-sw { display: none; }
 
   /* Additional resize handles for all edges */
   .win-resize-n, .win-resize-s, .win-resize-e, .win-resize-w,
@@ -1243,10 +1272,6 @@
   #judge { animation-delay: .07s; }
   #telemetry { animation-delay: .16s; }
   #judge.closing, #telemetry.closing, #arena-panel.closing, #builder-panel.closing { animation: panelOut .26s ease-in forwards; }
-  .overlay.open { animation: overlayIn .3s ease-out; }
-  .overlay.closing { animation: overlayOut .26s ease-in forwards; }
-  .overlay.open .modal { animation: modalIn .44s cubic-bezier(.22, 1.15, .36, 1); }
-  .overlay.closing .modal { animation: modalOut .26s ease-in forwards; }
   .atab > .atab-body { animation: atabIn .3s cubic-bezier(.22, 1, .36, 1); }
   .ac-form { animation: tabIn .34s cubic-bezier(.22, 1, .36, 1); }
   #editor-pane { animation: codeIn .48s cubic-bezier(.22, 1, .36, 1); }
@@ -1508,7 +1533,8 @@
   .sim-actions button { width: 36px; height: 36px; }
   .sim-note { font-size: 12px; color: var(--muted); line-height: 1.35; }
 
-  /* Тайловые окна: позицию и размер задаёт windowLayout.js, перекрытий нет */
+  /* Окна: свободное перемещение/размер задаёт windowLayout.js.
+     При drag/resize переходы отключаются, чтобы окно шло за курсором 1:1. */
   .win {
     position: fixed;
     min-width: 0 !important; min-height: 0 !important;
@@ -1518,20 +1544,14 @@
       width var(--dur) var(--ease), height var(--dur) var(--ease),
       box-shadow var(--dur) ease, border-color var(--dur) ease, opacity var(--dur) ease;
   }
+  .win.dragging, .win.resizing { transition: none !important; }
   .win.open { display: flex; }
   .win.layout-hidden { display: none !important; }
   .win.opening { animation: winIn var(--dur-slow) var(--ease) both; }
   .win.closing { animation: winOut 190ms ease-in forwards; pointer-events: none; }
   .win.minimizing { animation: winMinimize 180ms ease-in both; }
   .win.maximizing { animation: winPop 220ms var(--ease) both; }
-  .win.dragging-tile { opacity: .5; transition: none; }
   #judge, #telemetry, #arena-panel, #builder-panel { animation: none; }
-  #win-drag-ghost {
-    position: fixed; z-index: 90; pointer-events: none; padding: 7px 12px;
-    font-size: 13px; font-weight: 600; color: var(--text); background: var(--panel);
-    border: 1px solid var(--accent); border-radius: 10px; box-shadow: var(--shadow);
-  }
-  .win .win-resize, .win [class^="win-resize"] { display: none !important; }
   .win-header { cursor: grab; padding: 11px 14px; }
   .win.pinned .win-header { cursor: default; }
   .win-header.dragging { cursor: grabbing; }
@@ -2021,10 +2041,16 @@
   <div class="win-resize-sw"></div>
 </div>
 
-<!-- Оверлей: Аккаунт (вход / регистрация / профиль) -->
-<div class="overlay" id="account-overlay">
-  <div class="modal account-modal">
-    <button class="ac-close" data-close="account-overlay" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+<!-- Окно аккаунта (вход / регистрация / профиль): не перекрывает другие окна -->
+<div class="win win-account" id="account-overlay">
+  <div class="win-header">
+    <h4>Аккаунт</h4>
+    <div class="win-controls">
+      <button class="ibtn" id="ac-minimize" data-i18n-tt="tt.minimize"><svg><use href="#i-minus"/></svg></button>
+      <button class="ibtn" id="ac-close" data-i18n-tt="tt.close"><svg><use href="#i-close"/></svg></button>
+    </div>
+  </div>
+  <div class="win-body">
     <div class="ac-grid">
       <aside class="ac-brand">
         <div class="ac-brand-logo"><img src="assets/logo.png" alt="TESTCHAMBER"></div>
@@ -2166,6 +2192,16 @@
       </div>
     </div>
   </div>
+  <!-- Resize handles -->
+  <div class="win-resize" id="sim-resize"></div>
+  <div class="win-resize-n"></div>
+  <div class="win-resize-s"></div>
+  <div class="win-resize-e"></div>
+  <div class="win-resize-w"></div>
+  <div class="win-resize-ne"></div>
+  <div class="win-resize-nw"></div>
+  <div class="win-resize-se"></div>
+  <div class="win-resize-sw"></div>
 </div>
 
 <!-- Всплывающий редактор кода (унифицированное окно) -->

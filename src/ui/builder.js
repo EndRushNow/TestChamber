@@ -1180,7 +1180,6 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
   // ── Открытие/закрытие: робот переезжает в студию и обратно ──
   function open() {
     active = true;
-    showAnimated(panel);
     eg.visible = true;
     // студия вместо арены: физика спит, меши стоят на стенде
     robot.frozen = true;
@@ -1203,7 +1202,6 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     paintOn = false;
     closePop();
     el.paint.classList.remove('sel');
-    hideAnimated(panel);  // уход с анимацией; display:none ставит anim.js
     hideAnimated(editWin);
     eg.visible = false;
     mode = null;
