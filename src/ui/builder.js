@@ -49,11 +49,12 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
   const pane = document.getElementById('viewport-pane');
   const panel = document.getElementById('builder-panel');
   const content = document.getElementById('bp-content');
+  const tabsBody = document.getElementById('bp-tabs-body') || content;
   const status = document.querySelector('.bp-status');
   // Н29-2a: единый контурный значок внутри текстовой кнопки (стиль тулбара)
   const bi = (id) => `<svg class="bi"><use href="#i-${id}"/></svg>`;
 
-  // ── Выпадающие меню плашек (появляются поверх панели) ──
+  // ── Вкладки (внутри окна, без всплывающих поповеров) ──
   const addPop = document.createElement('div');
   addPop.id = 'bp-addpop';
   addPop.className = 'pop';
@@ -67,13 +68,21 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       <button class="add-card" data-shape="ball" title="Добавить шар на модель; клик по нему — окно редактирования">${isoBall('#c9564c')}<span>＋ Шар</span></button>
       <button class="add-card" data-shape="wedge" title="Добавить клин (рампу) на модель; клик по нему — окно редактирования">${isoWedge('#7d8494')}<span>＋ Клин</span></button>
     </div>
+  `;
+  tabsBody.appendChild(addPop);
+
+  const devicesPop = document.createElement('div');
+  devicesPop.id = 'bp-devpop';
+  devicesPop.className = 'pop';
+  devicesPop.style.display = 'none';
+  devicesPop.innerHTML = `
     <div class="ap-sec">Датчики и устройства</div>
     <div class="chip-grid" style="grid-template-columns:repeat(3,1fr)">
       ${['line', 'sonar', 'bumper', 'servo', 'gyro', 'color', 'light'].map((t) =>
         `<button class="chip dev-add" data-t="${t}" title="Добавить: ${TYPE[t].name}. Устройство появится на модели — кликните по нему, чтобы задать пин и место">${devIcon(t, TYPE[t].color)}<span>${TYPE[t].name}</span></button>`).join('')}
     </div>
   `;
-  pane.appendChild(addPop);
+  tabsBody.appendChild(devicesPop);
 
   const paintPop = document.createElement('div');
   paintPop.id = 'bp-paintpop';
@@ -104,7 +113,7 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     </div>
     <div class="ap-hint">Кисть/ластик — мазок по грани. Фигуры и заливка — клик по началу, ведите, отпустите. Картинка — клик по грани.</div>
   `;
-  pane.appendChild(paintPop);
+  tabsBody.appendChild(paintPop);
 
   const savePop = document.createElement('div');
   savePop.id = 'bp-savepop';
@@ -119,9 +128,9 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     <input type="file" id="bp-loadfile" accept=".json,application/json" style="display:none">
     <div class="ap-row"><button id="bp-reset" title="Вернуть робота к конфигурации по умолчанию"><svg><use href="#i-reset"/></svg> Сбросить всё</button></div>
   `;
-  pane.appendChild(savePop);
+  tabsBody.appendChild(savePop);
 
-  // ── Отдельное окно редактирования выбранного объекта ──
+  // ── Окно редактирования выбранного объекта (внутри вкладок) ──
   const editWin = document.createElement('div');
   editWin.id = 'builder-edit';
   editWin.className = 'eedit';
@@ -131,11 +140,15 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     <div id="be-body"></div>
     <div class="ap-row"><button id="be-del" style="display:none" title="Удалить выбранную деталь или устройство (Del)">${bi('trash')} Удалить</button></div>
   `;
-  pane.appendChild(editWin);
+  tabsBody.appendChild(editWin);
 
   const $b = (root, id) => root.querySelector('#' + id);
+  const tabAdd = $b(panel, 'bp-add');
+  const tabDevices = $b(panel, 'bp-devices');
+  const tabPaint = $b(panel, 'bp-paint');
+  const tabSave = $b(panel, 'bp-save');
   const el = {
-    add: $b(content, 'bp-add'), paint: $b(content, 'bp-paint'), save: $b(content, 'bp-save'),
+    add: tabAdd, devices: tabDevices, paint: tabPaint, save: tabSave,
     status,
     color: $b(paintPop, 'bp-color'), brushsize: $b(paintPop, 'bp-brushsize'), bsizeV: $b(paintPop, 'bp-bsize-v'),
     tool: $b(paintPop, 'bp-tool'), fill: $b(paintPop, 'bp-fill'), imgBtn: $b(paintPop, 'bp-img'), imgFile: $b(paintPop, 'bp-imgfile'),
@@ -143,21 +156,30 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     beTitle: $b(editWin, 'be-title'), beBody: $b(editWin, 'be-body'), beDel: $b(editWin, 'be-del'),
   };
 
-  // Кнопка ✕ на каждом поповере и окне редактирования (просьба 6): окно
-  // всегда можно закрыть одним кликом, не ищя плашку-переключатель.
-  function addCloseBtn(win, onClose) {
-    const x = document.createElement('button');
-    x.type = 'button';
-    x.className = 'pop-x';
-    x.innerHTML = '<svg><use href="#i-close"/></svg>';
-    x.title = 'Закрыть';
-    x.addEventListener('click', (ev) => { ev.stopPropagation(); onClose(); });
-    win.appendChild(x);
+  // Переключение вкладок внутри окна (как в редакторе арены)
+  function closePop() {
+    if (openPop) {
+      if (openPop === paintPop) { cancelShape(); paintOn = false; }
+      hideAnimated(openPop);
+      openPop = null;
+    }
+    syncPlateSel();
   }
-  addCloseBtn(addPop, closePop);
-  addCloseBtn(paintPop, () => { if (paintOn) el.paint.click(); else closePop(); });
-  addCloseBtn(savePop, closePop);
-  addCloseBtn(editWin, () => setSel(null));
+  function togglePop(elPop) {
+    if (openPop === elPop) { closePop(); return; }
+    if (openPop) hideAnimated(openPop);
+    openPop = elPop;
+    paintOn = (elPop === paintPop);
+    // окно редактирования показывается отдельно; вкладки — в своём контейнере
+    showAnimated(elPop);
+    syncPlateSel();
+  }
+  function syncPlateSel() {
+    el.add && el.add.classList.toggle('sel', openPop === addPop);
+    el.devices && el.devices.classList.toggle('sel', openPop === devicesPop);
+    el.paint && el.paint.classList.toggle('sel', paintOn || openPop === paintPop);
+    el.save && el.save.classList.toggle('sel', openPop === savePop);
+  }
 
   // ── Студия: отдельная сцена, чтобы объекты арены не загораживали вид ──
   const studioScene = new THREE.Scene();
@@ -853,8 +875,7 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       }
     }
     el.beBody.innerHTML = html;
-    closePop(); // окно редактирования закрывает поповер — не налезают друг на друга
-    placeUnderPanel(editWin);
+    // показываем окно редактирования внутри вкладок (без закрытия текущей вкладки)
     showAnimated(editWin);
     // обработчики полей
     el.beBody.querySelectorAll('input, select').forEach((inp) => {
@@ -1020,49 +1041,14 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
   });
 
   // ── Плашки и меню ──
-  // Поповеры и окно редактирования открываются ПОД панелью (просьба 7)
-  function placeUnderPanel(elPop) {
-    // Панель теперь позиционируется раскладкой окон (fixed), а поповеры
-    // живут внутри #viewport-pane — пересчитываем координаты от его угла.
-    const pr = pane.getBoundingClientRect();
-    const br = panel.getBoundingClientRect();
-    elPop.style.left = (br.left - pr.left) + 'px';
-    elPop.style.top = (br.bottom - pr.top + 8) + 'px';
-  }
-  function togglePop(elPop) {
-    if (openPop === elPop) { closePop(); return; }
-    closePop();
-    // режимы-плашки взаимоисключающие (ПН9-5): открыли другую плашку —
-    // рисование гаснет, иначе кисть «невидимо» оставалась активной
-    if (paintOn && elPop !== paintPop) paintOn = false;
-    hideAnimated(editWin); // окна не налезают друг на друга (просьба 6): поповер закрывает окно редактирования
-    openPop = elPop;
-    placeUnderPanel(elPop);
-    showAnimated(elPop);
-    syncPlateSel();
-  }
-  function closePop() {
-    if (openPop) {
-      if (openPop === paintPop) cancelShape();
-      hideAnimated(openPop); openPop = null;
-    }
-    syncPlateSel();
-  }
-  // Подсветка плашек (ПН9-5): горит плашка открытого поповера; 🖌 горит,
-  // пока включено рисование; 📦 — пока выбран корпус в окне редактирования.
-  function syncPlateSel() {
-    el.add.classList.toggle('sel', openPop === addPop);
-    el.paint.classList.toggle('sel', paintOn || openPop === paintPop);
-    el.save.classList.toggle('sel', openPop === savePop);
-  }
-  el.add.addEventListener('click', () => togglePop(addPop));
-  el.paint.addEventListener('click', () => {
-    paintOn = !paintOn;
-    if (paintOn) { setSel(null); togglePop(paintPop); }
-    else closePop();
-    syncPlateSel();
+  el.add && el.add.addEventListener('click', () => togglePop(addPop));
+  el.devices && el.devices.addEventListener('click', () => togglePop(devicesPop));
+  el.paint && el.paint.addEventListener('click', () => {
+    if (openPop === paintPop) { closePop(); return; }
+    setSel(null);
+    togglePop(paintPop);
   });
-  el.save.addEventListener('click', () => togglePop(savePop));
+  el.save && el.save.addEventListener('click', () => togglePop(savePop));
   el.brushsize.addEventListener('input', () => { el.bsizeV.textContent = el.brushsize.value + ' мм'; });
   el.tool.addEventListener('change', () => {
     paintTool = el.tool.value;
@@ -1163,7 +1149,6 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       d.z = clampV(pos.z, 0.15);
     }
     m.devices.push(d);
-    closePop();
     structureChanged();
     const i = markerMeshes.findIndex((r) => r.entry.dev === d);
     if (i >= 0) setSel('marker', i);
@@ -1180,7 +1165,7 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       if (pos) addPart(shape, pos);
     }));
   });
-  addPop.querySelectorAll('.dev-add').forEach((btn) => {
+  devicesPop.querySelectorAll('.dev-add').forEach((btn) => {
     const type = btn.dataset.t;
     btn.addEventListener('click', () => { if (ghostAteClick()) return; addDevice(type); });
     btn.addEventListener('pointerdown', (e) => startGhostDrag(e, TYPE[type].name, (ev) => {

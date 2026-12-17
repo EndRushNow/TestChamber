@@ -1066,6 +1066,7 @@ function boot() {
     defaultSize: { w: 680, h: 660 },
     minSize: { w: 360, h: 320 },
     maxSize: { w: 900, h: 900 },
+    resizable: true,
     weight: 680 * 660,
     onOpen: () => {
       $('btn-arena-edit').classList.add('active');
