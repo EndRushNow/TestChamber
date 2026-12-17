@@ -41,17 +41,9 @@
     --warn: #fbbf24;
     --info: #4dd4ac;
     --mono: Consolas, Menlo, "Courier New", monospace;
-    --glow: 0 0 18px rgba(30, 215, 96, .38);
-    /* Панели над WebGL почти непрозрачны: backdrop-blur на часто
-       обновляемых панелях (судейство/телеметрия) не ставим — тормозит кадр.
-       Blur включён только для статичных поповеров и модалок. */
-    --panel: rgba(24, 24, 24, .96);
+    --panel: #181818;
     --viewport-bg: #0a0a0a;
     --shadow: 0 18px 48px rgba(0, 0, 0, .55), 0 4px 16px rgba(0, 0, 0, .38);
-    --dot: rgba(255, 255, 255, .055);
-    --hatch: rgba(255, 255, 255, .022);
-    --glow-a: rgba(30, 215, 96, .17);
-    --glow-b: rgba(45, 212, 191, .1);
   }
   [data-theme="light"] {
     color-scheme: light;
@@ -76,26 +68,16 @@
     --ok: #169c46;
     --warn: #d97706;
     --info: #0d9488;
-    --glow: 0 0 14px rgba(29, 185, 84, .28);
-    --panel: rgba(255, 255, 255, .96);
+    --panel: #ffffff;
     --viewport-bg: #dcdcdc;
     --shadow: 0 18px 48px rgba(18, 18, 18, .16), 0 4px 14px rgba(18, 18, 18, .1);
-    --dot: rgba(18, 18, 18, .06);
-    --hatch: rgba(18, 18, 18, .03);
-    --glow-a: rgba(29, 185, 84, .12);
-    --glow-b: rgba(13, 148, 136, .08);
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
   body {
     margin: 0; color: var(--text);
     font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
-    background:
-      radial-gradient(900px 520px at 88% -12%, var(--glow-a), transparent 60%),
-      radial-gradient(760px 520px at -12% 112%, var(--glow-b), transparent 60%),
-      radial-gradient(var(--dot) 1px, transparent 1.5px),
-      linear-gradient(180deg, var(--bg2), var(--bg));
-    background-size: auto, auto, 22px 22px, auto;
+    background: var(--bg2);
     display: grid; grid-template-rows: auto 1fr auto; height: 100vh; overflow: hidden;
     -webkit-font-smoothing: antialiased;
   }
@@ -139,11 +121,11 @@
   button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   button.primary {
     background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 700;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 2px 10px rgba(30, 215, 96, .2);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28);
   }
   button.primary:hover {
     background: var(--accent); filter: brightness(1.06);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .34), 0 4px 16px rgba(30, 215, 96, .28);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .34);
   }
   button.warn { border-color: var(--danger); color: var(--danger); background: transparent; }
   button.warn:hover { background: rgba(242, 85, 90, .1); border-color: var(--danger); }
@@ -154,7 +136,6 @@
   button.ibtn[disabled]:hover { border-color: var(--line); background: var(--bg3); }
   button.active {
     border-color: var(--accent); color: var(--on-accent); background: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent-soft2), 0 2px 8px rgba(30, 215, 96, .18);
   }
   button.active svg { color: var(--on-accent); }
   select { padding: 3px 8px; }
@@ -167,13 +148,6 @@
     border-bottom: 1px solid var(--line); flex-wrap: wrap; position: relative; z-index: 20;
     box-shadow: 0 1px 0 rgba(255, 255, 255, .02);
   }
-  /* Современная деталь: тонкая зелёная линия-подсветка под тулбаром */
-  #topbar::after {
-    content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
-    background: linear-gradient(90deg, transparent,
-      rgba(30, 215, 96, .55) 18%, rgba(94, 234, 212, .4) 55%, rgba(30, 215, 96, .55) 82%, transparent);
-    opacity: .8; pointer-events: none;
-  }
   #topbar .logo {
     display: inline-flex; align-items: center; gap: 9px;
     font-family: var(--mono); font-weight: 700; font-size: 15px; letter-spacing: 1.6px;
@@ -181,11 +155,8 @@
   }
   #topbar .logo .logo-img {
     width: 30px; height: 30px; display: block; flex: none;
-    filter: drop-shadow(0 0 7px rgba(30, 215, 96, .32));
   }
-  [data-theme="light"] #topbar .logo .logo-img { filter: none; }
-  #topbar .logo b { color: var(--accent); text-shadow: 0 0 14px rgba(30, 215, 96, .24); }
-  [data-theme="light"] #topbar .logo b { text-shadow: none; }
+  #topbar .logo b { color: var(--accent); }
   .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; flex: none; }
   .flex-spacer { flex: 1; }
   /* Активный робот: селект и кнопки — одной строкой, как остальной тулбар */
@@ -199,7 +170,6 @@
   #compile-status.err { color: #ff9ea2; border-color: var(--danger); background: rgba(242, 85, 90, .12); }
   #compile-status.ok {
     color: #7ddd9a; border-color: rgba(126, 231, 135, .55); background: rgba(74, 222, 128, .1);
-    box-shadow: inset 0 0 0 1px rgba(126, 231, 135, .08);
   }
   [data-theme="light"] #compile-status.err { color: #b91c1c; }
   [data-theme="light"] #compile-status.ok { color: #15803d; }
@@ -212,7 +182,6 @@
   }
   .account-chip:hover {
     border-color: var(--accent); background: var(--accent-soft);
-    box-shadow: 0 0 0 1px var(--accent-soft2);
   }
   .ac-avatar {
     width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
@@ -687,25 +656,24 @@
   .ac-brand::before {
     content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
     background: var(--accent); pointer-events: none;
-    box-shadow: 0 0 14px rgba(30, 215, 96, .6);
   }
   .ac-brand-logo {
     width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center;
     background: rgba(30, 215, 96, .06); border: 1px solid rgba(30, 215, 96, .35);
-    box-shadow: 0 0 24px rgba(30, 215, 96, .25); position: relative;
+    position: relative;
   }
   .ac-brand-logo img { width: 62px; height: 62px; display: block; }
   .ac-brand h2 {
     margin: 0; font-size: 23px; letter-spacing: 2px; position: relative;
     font-family: var(--mono); text-transform: uppercase;
   }
-  .ac-brand h2 b { color: #1ed760; text-shadow: 0 0 12px rgba(30, 215, 96, .5); }
+  .ac-brand h2 b { color: #1ed760; }
   .ac-brand-sub { margin: 0; font-size: 13px; line-height: 1.5; color: rgba(238, 247, 234, .85); position: relative; }
   .ac-brand-points { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 11px; position: relative; }
   .ac-brand-points li { display: flex; gap: 10px; font-size: 12.5px; line-height: 1.4; color: rgba(238, 247, 234, .92); }
   .ac-brand-points li::before {
     content: ""; width: 7px; height: 7px; border-radius: 50%; margin-top: 5px; flex: none;
-    background: #1ed760; box-shadow: 0 0 10px rgba(30, 215, 96, .8);
+    background: #1ed760;
   }
   .ac-brand-foot { margin-top: auto; font-size: 11.5px; color: rgba(238, 247, 234, .65); position: relative; }
 
@@ -728,7 +696,7 @@
     height: 42px; background: var(--bg3); border: 1px solid var(--line); border-radius: 11px;
     color: var(--text); padding: 0 13px; font: inherit; transition: border-color .14s, box-shadow .14s;
   }
-  .ac-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .ac-field input:focus { outline: none; border-color: var(--accent); }
   .ac-role-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 2px; }
   .ac-role-pick button {
     height: auto; display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -824,93 +792,52 @@
   button.primary {
     background: var(--accent); color: var(--on-accent); font-weight: 800;
     text-transform: uppercase; letter-spacing: .5px;
-    box-shadow: 0 6px 22px rgba(30, 215, 96, .38), inset 0 1px 0 rgba(255, 255, 255, .35);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35);
   }
-  [data-theme="light"] button.primary { box-shadow: 0 6px 18px rgba(29, 185, 84, .32), inset 0 1px 0 rgba(255, 255, 255, .35); }
+  [data-theme="light"] button.primary { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35); }
   button.primary:hover {
     background: var(--accent-hover); filter: none;
     transform: translateY(-1px) scale(1.04);
-    box-shadow: 0 10px 28px rgba(30, 215, 96, .48), inset 0 1px 0 rgba(255, 255, 255, .4);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4);
   }
   button.primary:active { transform: translateY(0) scale(.97); }
-  button.active { box-shadow: 0 0 0 1px var(--accent-soft2), 0 4px 16px rgba(30, 215, 96, .35); }
+  button.active { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
   input[type=checkbox]:checked::after { animation: checkPop .2s cubic-bezier(.34, 1.56, .64, 1); }
   input[type=range] { accent-color: var(--accent); }
 
-  /* ── Верхняя панель: чёрная, с точками, свечением и бегущей линией ── */
+  /* ── Верхняя панель: сплошная тёмная плашка без узоров и свечений ── */
   #topbar {
-    background:
-      radial-gradient(640px 220px at 16% -60%, var(--glow-a), transparent 62%),
-      radial-gradient(520px 200px at 90% -40%, var(--glow-b), transparent 62%),
-      radial-gradient(var(--dot) 1px, transparent 1.4px),
-      linear-gradient(180deg, var(--bg-top), var(--bg2));
-    background-size: auto, auto, 22px 22px, auto;
+    background: var(--bg2);
     border-bottom: 1px solid var(--line);
     box-shadow: 0 12px 32px rgba(0, 0, 0, .4);
     animation: topbarIn .5s cubic-bezier(.22, 1, .36, 1) both;
   }
   [data-theme="light"] #topbar { box-shadow: 0 10px 26px rgba(18, 18, 18, .09); }
-  #topbar::after {
-    background: linear-gradient(90deg, transparent, rgba(30, 215, 96, .75) 18%, rgba(45, 212, 191, .5) 55%, rgba(30, 215, 96, .75) 82%, transparent);
-    background-size: 220% 100%; opacity: .95;
-    animation: sheen 6s ease-in-out infinite alternate;
-  }
-  #topbar .logo-img { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); animation: logoGlow 3s ease-in-out infinite alternate; }
-  [data-theme="light"] #topbar .logo-img { animation: none; }
+  #topbar .logo-img { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); }
   #topbar .logo:hover .logo-img { transform: rotate(-6deg) scale(1.14); }
-  #topbar .logo b { text-shadow: 0 0 16px rgba(30, 215, 96, .4); }
-  .sep { background: linear-gradient(180deg, transparent, var(--line2), transparent); }
+  #topbar .logo b { color: var(--accent); }
+  .sep { background: var(--line); }
   #compile-status { border-radius: 999px; transition: background .25s, border-color .25s, color .25s; }
   #compile-status.ok, #compile-status.err { animation: statusIn .32s cubic-bezier(.34, 1.56, .64, 1); }
-  .account-chip { border-radius: 999px; transition: border-color .18s, background .18s, box-shadow .22s, transform .22s cubic-bezier(.34, 1.56, .64, 1); }
-  .account-chip:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(0, 0, 0, .35), 0 0 0 1px var(--accent-soft2), 0 0 18px rgba(30, 215, 96, .18); }
+  .account-chip { border-radius: 999px; transition: border-color .18s, background .18s, transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+  .account-chip:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(0, 0, 0, .35); }
   .ac-avatar { transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
   .account-chip:hover .ac-avatar { transform: scale(1.07); }
 
-  /* ── Редактор, серийник, вьюпорт: точечный узор + зелёные свечения ── */
-  #editor-pane {
-    background:
-      radial-gradient(540px 300px at 0% 0%, var(--glow-a), transparent 55%),
-      radial-gradient(var(--dot) 1px, transparent 1.4px),
-      var(--bg);
-    background-size: auto, 24px 24px, auto;
-  }
-  #editor-head, #editor-status, #serial-head {
-    background:
-      radial-gradient(440px 130px at 10% 0%, var(--glow-a), transparent 62%),
-      radial-gradient(var(--dot) 1px, transparent 1.4px),
-      var(--bg2);
-    background-size: auto, 24px 24px, auto;
-  }
-  #serial-pane {
-    background:
-      radial-gradient(520px 190px at 92% 0%, var(--glow-b), transparent 60%),
-      radial-gradient(var(--dot) 1px, transparent 1.4px),
-      var(--bg2);
-    background-size: auto, 24px 24px, auto;
-  }
+  /* ── Редактор, серийник, вьюпорт: сплошные тёмные фоны ── */
+  #editor-pane { background: var(--bg); }
+  #editor-head, #editor-status, #serial-head { background: var(--bg2); }
+  #serial-pane { background: var(--bg); }
   .CodeMirror, .CodeMirror-gutters { background: transparent; }
   .CodeMirror .cm-active-line { background: rgba(30, 215, 96, .09); }
   [data-theme="light"] .CodeMirror .cm-active-line { background: rgba(29, 185, 84, .1); }
-  #viewport-pane {
-    background:
-      radial-gradient(820px 520px at 82% -12%, var(--glow-a), transparent 60%),
-      radial-gradient(var(--dot) 1px, transparent 1.4px),
-      var(--viewport-bg);
-    background-size: auto, 26px 26px, auto;
-  }
+  #viewport-pane { background: var(--viewport-bg); }
   #viewport-pane canvas { animation: canvasIn .7s ease-out both; }
-  #judge h4::before, #telemetry h4::before, #editor-head h4::before { border-radius: 99px; box-shadow: 0 0 10px rgba(30, 215, 96, .65); }
 
-  /* ── Панели и поповеры: стекло, диагональный узор, мягкое свечение ── */
-  /* ── Единый стиль всех окон/панелей/поповеров ── */
+  /* ── Единый стиль всех окон/панелей/поповеров: сплошные тёмные фоны ── */
   .pop, .eedit, #arena-panel, #builder-panel, #judge, #telemetry,
   #libs-pop, #tele-chpop, .dd-menu, .cc-pop, .modal {
-    background:
-      radial-gradient(var(--dot) 1px, transparent 1.5px),
-      repeating-linear-gradient(135deg, var(--hatch) 0 8px, transparent 8px 16px),
-      var(--panel);
-    background-size: 22px 22px, auto, auto;
+    background: var(--panel);
     border: 1px solid var(--line2);
     border-radius: 14px;
     box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .04);
@@ -930,12 +857,7 @@
   .modal::before { background: linear-gradient(90deg, var(--accent), var(--accent2)); opacity: 1; }
   /* Поповер каналов телеметрии — узкий, а не шириной панели 320px */
   #tele-chpop { width: 190px; }
-  .ac-main {
-    background:
-      radial-gradient(var(--dot) 1px, transparent 1.5px),
-      var(--bg2);
-    background-size: 22px 22px, auto;
-  }
+  .ac-main { background: var(--bg2); }
 
   /* ── Скругления и hover-микроанимации карточек ── */
   .atab { border-radius: 14px; }
@@ -962,49 +884,34 @@
   .dd-arrow { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1), color .18s; }
   .atab > .atab-head .atab-arrow { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); }
 
-  /* ── Бренд-сторона аккаунта: кольца, диагонали и бегущий эквалайзер ── */
+  /* ── Бренд-сторона аккаунта: сплошная тёмная панель без узоров и свечений ── */
   .ac-brand {
-    background:
-      radial-gradient(540px 370px at 86% -10%, rgba(30, 215, 96, .3), transparent 60%),
-      radial-gradient(430px 330px at -25% 112%, rgba(45, 212, 191, .18), transparent 60%),
-      repeating-radial-gradient(circle at 90% 5%, transparent 0 44px, rgba(255, 255, 255, .05) 44px 45px),
-      repeating-linear-gradient(45deg, rgba(255, 255, 255, .028) 0 2px, transparent 2px 14px),
-      linear-gradient(165deg, #141414, #000000);
+    background: #181818;
   }
-  .ac-brand::before { background: linear-gradient(90deg, var(--accent), var(--accent2)); box-shadow: 0 0 18px rgba(30, 215, 96, .65); height: 3px; }
-  .ac-brand::after {
-    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 64px;
-    pointer-events: none; opacity: .5;
-    background: repeating-linear-gradient(90deg, rgba(30, 215, 96, .55) 0 6px, transparent 6px 15px);
-    -webkit-mask-image: linear-gradient(180deg, transparent, #000 72%);
-    mask-image: linear-gradient(180deg, transparent, #000 72%);
-    animation: eqDrift 1.4s linear infinite;
-  }
-  .ac-brand > * { position: relative; z-index: 1; }
+  .ac-brand::before { background: var(--accent); height: 3px; }
   .ac-brand-logo {
-    background: radial-gradient(circle, rgba(30, 215, 96, .24), rgba(30, 215, 96, .05));
-    border: 1px solid rgba(30, 215, 96, .5);
-    animation: logoPulse 2.8s ease-in-out infinite alternate;
+    background: var(--bg3);
+    border: 1px solid rgba(30, 215, 96, .35);
   }
-  .ac-brand h2 b { color: #1ed760; text-shadow: 0 0 16px rgba(30, 215, 96, .55); }
-  .ac-brand-points li::before { background: #1ed760; box-shadow: 0 0 12px rgba(30, 215, 96, .9); }
-  .ac-field input:focus { box-shadow: 0 0 0 3px var(--accent-soft), 0 0 18px rgba(30, 215, 96, .16); }
+  .ac-brand h2 b { color: #1ed760; }
+  .ac-brand-points li::before { background: #1ed760; }
+  .ac-field input:focus { border-color: var(--accent); }
 
   /* ── Баннер финиша и призрак перетаскивания ── */
   #banner {
-    background:
-      radial-gradient(440px 190px at 50% -24%, var(--glow-a), transparent 64%),
-      repeating-linear-gradient(135deg, var(--hatch) 0 10px, transparent 10px 20px),
-      var(--panel);
+    background: var(--panel);
     border: 1px solid var(--accent); border-radius: 18px;
-    box-shadow: 0 22px 60px rgba(0, 0, 0, .55), 0 0 0 4px var(--accent-soft), 0 0 36px rgba(30, 215, 96, .35);
-    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    padding: 20px 38px; text-align: center; display: none; backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 22px 60px rgba(0, 0, 0, .55);
   }
-  #banner h2 { color: var(--accent); text-shadow: 0 0 18px rgba(30, 215, 96, .45); }
+  #banner.show { display: block; }
+  #banner h2 { margin: 0 0 6px; font-size: 22px; font-family: var(--mono); letter-spacing: 1px; text-transform: uppercase; }
+  #banner p { margin: 0; color: var(--muted); }
   .drag-ghost {
     border-radius: 12px; font-weight: 600;
-    background: radial-gradient(220px 90px at 50% -20%, var(--glow-a), transparent 65%), var(--panel);
-    box-shadow: 0 12px 28px rgba(0, 0, 0, .45), 0 0 20px rgba(30, 215, 96, .28);
+    background: var(--panel);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, .45);
   }
 
   /* ═══════════════════════════════════════════════════════════════
@@ -1015,11 +922,7 @@
   .win {
     position: fixed;
     z-index: 40;
-    background:
-      radial-gradient(var(--dot) 1px, transparent 1.5px),
-      repeating-linear-gradient(135deg, var(--hatch) 0 8px, transparent 8px 16px),
-      var(--panel);
-    background-size: 22px 22px, auto, auto;
+    background: var(--panel);
     border: 1px solid var(--line2);
     border-radius: 14px;
     box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .04);
