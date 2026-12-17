@@ -11,7 +11,7 @@
 // Горячие клавиши: G — режим, Q/E — поворот, Delete — удалить,
 // Ctrl+S — сохранить (просьба 13).
 import * as THREE from 'three';
-import { DEFAULT_MOUNTS, defaultPartMass } from '../robot/robot.js';
+import { DEFAULT_MOUNTS, defaultPartMass, chassisCfg, normalizeMounts } from '../robot/robot.js';
 import { TransformGizmo } from './gizmo.js';
 import { hideAnimated, showAnimated } from './anim.js';
 import { isoBox, isoCyl, devIcon } from './icons.js';
@@ -63,6 +63,9 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     <div class="add-cards">
       <button class="add-card" data-shape="box" title="Добавить брусок на модель; клик по нему — окно редактирования">${isoBox('#9aa2b1')}<span>＋ Брусок</span></button>
       <button class="add-card" data-shape="cyl" title="Добавить цилиндр на модель; клик по нему — окно редактирования">${isoCyl('#9aa2b1')}<span>＋ Цилиндр</span></button>
+      <button class="add-card" data-shape="cone" title="Добавить конус на модель; клик по нему — окно редактирования">${isoCone('#d95f2b')}<span>＋ Конус</span></button>
+      <button class="add-card" data-shape="ball" title="Добавить шар на модель; клик по нему — окно редактирования">${isoBall('#c9564c')}<span>＋ Шар</span></button>
+      <button class="add-card" data-shape="wedge" title="Добавить клин (рампу) на модель; клик по нему — окно редактирования">${isoWedge('#7d8494')}<span>＋ Клин</span></button>
     </div>
     <div class="ap-sec">Датчики и устройства</div>
     <div class="chip-grid" style="grid-template-columns:repeat(3,1fr)">
@@ -78,11 +81,28 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
   paintPop.style.display = 'none';
   paintPop.innerHTML = `
     <div class="ap-sec">Рисование</div>
+    <label class="ap-lbl">Инструмент
+      <select id="bp-tool" style="flex:1">
+        <option value="brush">Кисть</option>
+        <option value="rect">Прямоугольник</option>
+        <option value="circle">Круг</option>
+        <option value="line">Линия</option>
+        <option value="fill">Заливка (грань)</option>
+        <option value="eraser">Ластик</option>
+        <option value="image">Картинка</option>
+      </select>
+    </label>
     <label class="ap-lbl">Кисть
       <input type="color" id="bp-color" value="#e5484d" title="Цвет кисти">
       <input type="range" id="bp-brushsize" min="3" max="40" value="10" title="Диаметр кисти, мм — одинаковый на всех гранях">
       <span class="ap-val" id="bp-bsize-v">10 мм</span>
     </label>
+    <label class="ap-lbl"><input type="checkbox" id="bp-fill"> заливать фигуры (иначе контур)</label>
+    <div class="ap-row">
+      <button id="bp-img" title="Выбрать картинку и кликнуть по грани, чтобы её штамповать"><svg><use href="#i-image"/></svg> Картинка</button>
+      <input type="file" id="bp-file" accept="image/*" style="display:none">
+    </div>
+    <div class="ap-hint">Кисть/ластик — мазок по грани. Фигуры и заливка — клик по началу, ведите, отпустите. Картинка — клик по грани.</div>
   `;
   pane.appendChild(paintPop);
 
@@ -116,9 +136,9 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
   const $b = (root, id) => root.querySelector('#' + id);
   const el = {
     add: $b(content, 'bp-add'), paint: $b(content, 'bp-paint'), save: $b(content, 'bp-save'),
-    chassis: $b(content, 'bp-chassis'),
     status,
     color: $b(paintPop, 'bp-color'), brushsize: $b(paintPop, 'bp-brushsize'), bsizeV: $b(paintPop, 'bp-bsize-v'),
+    tool: $b(paintPop, 'bp-tool'), fill: $b(paintPop, 'bp-fill'), imgBtn: $b(paintPop, 'bp-img'), file: $b(paintPop, 'bp-file'),
     saveF: $b(savePop, 'bp-save'), load: $b(savePop, 'bp-load'), file: $b(savePop, 'bp-file'), reset: $b(savePop, 'bp-reset'),
     beTitle: $b(editWin, 'be-title'), beBody: $b(editWin, 'be-body'), beDel: $b(editWin, 'be-del'),
   };
@@ -183,9 +203,9 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     return out;
   }
 
-  // пределы крепежа — от текущего корпуса (корпус может быть убран)
-  function xlim() { const c = robot.mounts.chassis || {}; return c.enabled === false ? 0.07 : (c.w || 0.18) / 2; }
-  function zlim() { const c = robot.mounts.chassis || {}; return c.enabled === false ? 0.10 : (c.l || 0.24) / 2; }
+  // пределы крепежа — от текущего корпуса (теперь он обычная деталь parts[0])
+  function xlim() { const c = chassisCfg(robot.mounts); return c.w / 2; }
+  function zlim() { const c = chassisCfg(robot.mounts); return c.l / 2; }
   const topY = () => robot.chassisHEff() / 2;
 
   function markerPos(mk, m) {
@@ -368,8 +388,7 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     W.track = Math.max(0.12, Math.min(0.30, 2 * Math.abs(wm.position.x)));
     W.z = Math.max(-0.08, Math.min(0.08, wm.position.z));
     robot.applyChassisWheels(); // пересимметрирует оба колеса и моторы
-    syncMarkers();
-    syncEditFields();
+    apply(); // детали/корпус пересобраны с актуальными габаритами (и текстурами)
   }
 
   // маркер датчика: стрелки двигают → крепление в mounts
@@ -386,31 +405,54 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
 
   // ── Кисть по деталям (атлас граней: каждая грань — своя ячейка) ──
   function ensurePartTex(mesh, part) {
-    if (!mesh.userData._texCanvas) {
-      const box = mesh.geometry && mesh.geometry.type === 'BoxGeometry';
-      // UV каждой грани — в свою ячейку атласа, иначе кисть рисует на всех
-      // гранях сразу; цвет материала — белый, чтобы map не умножался на цвет
-      if (box) remapBoxAtlasUV(mesh.geometry);
-      mesh.material.color.setHex(0xffffff);
-      const c = document.createElement('canvas');
-      c.width = box ? FACE_CELL * 3 : FACE_CELL;
-      c.height = box ? FACE_CELL * 2 : FACE_CELL;
-      const ctx = c.getContext('2d');
+    if (mesh.userData._texCanvas) return mesh.userData._texCanvas;
+    const geo = mesh.geometry;
+    const atlas = !!(geo && geo.userData && geo.userData.atlasUV) || !!(geo && geo.type === 'BoxGeometry');
+    // повторная загрузка из сохранения: канвас нужно восстановить из p.tex,
+    // иначе первый же мазок затрёт картинку пустым цветом
+    if (part.tex) {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = atlas ? FACE_CELL * 3 : FACE_CELL;
+        c.height = atlas ? FACE_CELL * 2 : FACE_CELL;
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        mesh.userData._texCanvas = c;
+        mesh.userData._tex = new THREE.CanvasTexture(c);
+        mesh.userData._tex.colorSpace = THREE.SRGBColorSpace;
+        mesh.material.map = mesh.userData._tex;
+        mesh.material.color.setHex(0xffffff);
+        mesh.material.needsUpdate = true;
+      };
+      img.src = part.tex;
+      // до загрузки картинки рисовать нельзя — но событие мгновенное из dataURL
+      return mesh.userData._texCanvas;
+    }
+    const c = document.createElement('canvas');
+    c.width = atlas ? FACE_CELL * 3 : FACE_CELL;
+    c.height = atlas ? FACE_CELL * 2 : FACE_CELL;
+    const ctx = c.getContext('2d');
+    // картинка уже загружена в материал (повторный вход в редактор) — копируем
+    const src = (part.tex && mesh.material.map && mesh.material.map.image) ? mesh.material.map.image : null;
+    if (src) ctx.drawImage(src, 0, 0, c.width, c.height);
+    else {
       ctx.fillStyle = part.color || '#9aa2b1';
       ctx.fillRect(0, 0, c.width, c.height);
-      mesh.userData._texCanvas = c;
-      const t = new THREE.CanvasTexture(c);
-      t.colorSpace = THREE.SRGBColorSpace;
-      mesh.userData._tex = t;
-      mesh.material.map = t;
-      mesh.material.needsUpdate = true;
     }
-    return mesh.userData._texCanvas;
+    mesh.userData._texCanvas = c;
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    mesh.userData._tex = t;
+    mesh.material.map = t;
+    mesh.material.color.setHex(0xffffff);
+    mesh.material.needsUpdate = true;
+    return c;
   }
 
   // Мазок кисти по детали: штамп эллипсов вдоль отрезка от прошлого касания —
-  // иначе при быстром движении остаются «точки»
-  function paintPartAt(e) {
+  // иначе при быстром движении остаются «точки». eraser — ластик
+  // (destination-out по тому же UV-канвасу).
+  function paintPartAt(e, eraser) {
     const hit = rayPart(e);
     if (!hit || hit.uv === undefined) return;
     const mesh = hit.object;
@@ -418,9 +460,17 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     const part = (robot.mounts.parts || [])[idx];
     if (!part) return;
     const c = ensurePartTex(mesh, part);
+    if (!c) return;
     const ctx = c.getContext('2d');
     const B = brushFromHit(mesh, hit, (+el.brushsize.value / 1000) / 2);
-    ctx.fillStyle = el.color.value;
+    const mm = (+el.brushsize.value / 1000);
+    if (eraser) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#000';
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = el.color.value;
+    }
     const px = B.cell ? (B.cell.col + B.u) * FACE_CELL : B.u * c.width;
     const py = B.cell ? (B.cell.row + (1 - B.v)) * FACE_CELL : (1 - B.v) * c.height;
     const cellKey = B.cell ? B.cell.row * 3 + B.cell.col : -1;
@@ -430,16 +480,19 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     const wrapJump = !B.cell && last && Math.abs(px - last.px) > c.width / 2;
     let from = last && !wrapJump && last.cellKey === cellKey && Math.hypot(px - last.px, py - last.py) < c.width
       ? last : { px, py };
-    const r = Math.max(1.5, B.rx || 4);
+    // у ластика радиус в пикселях по длине грани (ppmU), у кисти — по площади грани
+    const r = eraser ? Math.max(2, (mm / 2) * B.ppmU) : Math.max(1.5, B.rx || 4);
+    const ry = eraser ? r : Math.max(1.5, B.ry || r);
     const step = Math.max(1, r * 0.45);
     const n = Math.min(80, Math.ceil(Math.hypot(px - from.px, py - from.py) / step));
     for (let i = 0; i <= n; i++) {
       const ix = from.px + ((px - from.px) * i) / Math.max(1, n);
       const iy = from.py + ((py - from.py) * i) / Math.max(1, n);
       ctx.beginPath();
-      ctx.ellipse(ix, iy, r, Math.max(1.5, B.ry || r), 0, 0, Math.PI * 2);
+      ctx.ellipse(ix, iy, r, Math.max(1.5, ry), 0, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.globalCompositeOperation = 'source-over';
     mesh.userData._lastStamp = { px, py, cellKey };
     if (mesh.userData._tex) mesh.userData._tex.needsUpdate = true;
     lastPaintPart = { part, mesh };
@@ -460,6 +513,153 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     return hits.length ? hits[0] : null;
   }
 
+  // ── Инструменты рисования (кисть/фигуры/заливка/ластик/картинка) ──
+  // Снимок канваса для превью фигуры и отката при смене инструмента
+  function snapCanvas(c) {
+    const s = document.createElement('canvas');
+    s.width = c.width; s.height = c.height;
+    s.getContext('2d').drawImage(c, 0, 0);
+    return s;
+  }
+
+  // Фигура в координатах кисти B0→B1 (тот же принцип, что shapeOnCanvas в
+  // редакторе арены): у атласной детали рисуется в ячейку грани B0.
+  function shapeOnPartCanvas(ctx, c, B0, B1, kind, wM, color, filled) {
+    const cw = B0.cell ? FACE_CELL : c.width;
+    const chh = B0.cell ? FACE_CELL : c.height;
+    const ox = B0.cell ? B0.cell.col * FACE_CELL : 0;
+    const oy = B0.cell ? B0.cell.row * FACE_CELL : 0;
+    const cl = (t) => Math.min(1, Math.max(0, t));
+    const ax = ox + B0.u * cw, ay = oy + (1 - B0.v) * chh;
+    const bx = ox + cl(B1.u) * cw, by = oy + (1 - cl(B1.v)) * chh;
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1, wM * (B0.ppmU || FACE_CELL / 0.1));
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (kind === 'line') {
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    } else if (kind === 'rect') {
+      const rx = Math.min(ax, bx), ry = Math.min(ay, by);
+      const rw = Math.abs(bx - ax), rh = Math.abs(by - ay);
+      if (filled) ctx.fillRect(rx, ry, rw, rh); else ctx.strokeRect(rx, ry, rw, rh);
+    } else if (kind === 'circle') {
+      const r = Math.hypot(bx - ax, by - ay);
+      ctx.beginPath(); ctx.arc(ax, ay, r, 0, Math.PI * 2);
+      if (filled) ctx.fill(); else ctx.stroke();
+    }
+  }
+
+  // Заливка грань (атлас — ячейка, остальные формы — весь канвас)
+  function fillPartCanvas(mesh, part, color, hit) {
+    const c = ensurePartTex(mesh, part);
+    if (!c) return false;
+    const ctx = c.getContext('2d');
+    let B = null;
+    if (hit && hit.object === mesh && hit.uv !== undefined) B = brushFromHit(mesh, hit, 0.001);
+    ctx.fillStyle = color;
+    if (B && B.cell) ctx.fillRect(B.cell.col * FACE_CELL, B.cell.row * FACE_CELL, FACE_CELL, FACE_CELL);
+    else ctx.fillRect(0, 0, c.width, c.height);
+    if (mesh.userData._tex) mesh.userData._tex.needsUpdate = true;
+    return true;
+  }
+
+  // Штамп картинки по грани: центр — в точке попадания, ширина — диаметр кисти
+  function stampImageOnPart(mesh, part, img, wM, hit) {
+    const c = ensurePartTex(mesh, part);
+    if (!c) return;
+    const B = brushFromHit(mesh, hit, wM / 2);
+    const wPx = Math.max(8, B.rx || 8);
+    const hPx = Math.max(8, Math.round(wPx * (img.height / Math.max(1, img.width))));
+    const cx = B.cell ? (B.cell.col + B.u) * FACE_CELL : B.u * c.width;
+    const cy = B.cell ? (B.cell.row + (1 - B.v)) * FACE_CELL : (1 - B.v) * c.height;
+    const ctx = c.getContext('2d');
+    ctx.save();
+    ctx.globalAlpha = 0.95;
+    ctx.drawImage(img, cx - wPx / 2, cy - hPx / 2, wPx, hPx);
+    ctx.restore();
+    if (mesh.userData._tex) mesh.userData._tex.needsUpdate = true;
+  }
+
+  // Начало операции рисования: выбирает инструмент и ставит первую точку.
+  // true — жёсткий ЛКМ забрал курсор (режим установлен), false — мимо детали.
+  function paintBegin(e) {
+    const hit = rayPart(e);
+    if (!hit || hit.uv === undefined) return false;
+    const mesh = hit.object;
+    const idx = mesh.userData.partIdx;
+    const part = (robot.mounts.parts || [])[idx];
+    if (!part) return false;
+    const c = ensurePartTex(mesh, part);
+    if (!c) return false;
+    const mm = (+el.brushsize.value / 1000);
+    if (paintTool === 'image') {
+      if (!stampImg) { status2('сначала выберите картинку'); return false; }
+      stampImageOnPart(mesh, part, stampImg, mm, hit);
+      lastPaintPart = { part, mesh };
+      mode = 'paint';
+      return true;
+    }
+    if (paintTool === 'fill') {
+      fillPartCanvas(mesh, part, el.color.value, hit);
+      lastPaintPart = { part, mesh };
+      mode = 'paint';
+      return true;
+    }
+    if (paintTool === 'brush' || paintTool === 'eraser') {
+      mesh.userData._lastStamp = null;
+      paintPartAt(e, paintTool === 'eraser');
+      lastPaintPart = { part, mesh };
+      mode = 'paint';
+      return true;
+    }
+    // фигуры: превью от B0 до текущего курсора, фикс — при отпускании
+    shapeState = { mesh, part, canvas: c, snap: snapCanvas(c), B0: brushFromHit(mesh, hit, mm / 2) };
+    lastPaintPart = { part, mesh };
+    mode = 'shape';
+    return true;
+  }
+
+  // Превью фигуры: канвас возвращается к снимку и рисуется от B0 до курсора
+  function shapeMove(e) {
+    if (!shapeState) return;
+    const hit = rayPart(e);
+    if (!hit || hit.object !== shapeState.mesh) return;
+    const { canvas, snap, B0 } = shapeState;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(snap, 0, 0);
+    const B1 = brushFromHit(shapeState.mesh, hit, (+el.brushsize.value / 1000) / 2);
+    shapeOnPartCanvas(ctx, canvas, B0, B1, paintTool, (+el.brushsize.value / 1000), el.color.value, !!el.fill.checked);
+    if (shapeState.mesh.userData._tex) shapeState.mesh.userData._tex.needsUpdate = true;
+  }
+
+  // Фиксация фигуры: восстановить снимок и нарисовать финальный штрих
+  function shapeCommit(e) {
+    if (!shapeState) return;
+    const { mesh, part, canvas, snap, B0 } = shapeState;
+    let B1 = null;
+    const hit = e ? rayPart(e) : null;
+    if (hit && hit.object === mesh && hit.uv !== undefined) B1 = brushFromHit(mesh, hit, (+el.brushsize.value / 1000) / 2);
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(snap, 0, 0);
+    if (B1) shapeOnPartCanvas(ctx, canvas, B0, B1, paintTool, (+el.brushsize.value / 1000), el.color.value, !!el.fill.checked);
+    if (mesh.userData._tex) mesh.userData._tex.needsUpdate = true;
+    lastPaintPart = { part, mesh };
+    shapeState = null;
+  }
+
+  function cancelShape() {
+    if (!shapeState) return;
+    const { canvas, snap } = shapeState;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(snap, 0, 0);
+    if (shapeState.mesh.userData._tex) shapeState.mesh.userData._tex.needsUpdate = true;
+    shapeState = null;
+  }
+
   // ── Ввод: выбор / гизмо / кисть / свободное перетаскивание деталей ──
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
@@ -471,7 +671,10 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
   let mode = null;          // 'gizmo' | 'paint' | 'partdrag'
   let dragKind = 'xz';      // плоскость драга детали под камеру: 'xz' | 'vert'
   let paintOn = false;      // режим кисти
-  let sel = { kind: null, i: -1 }; // выбранный объект: part | wheel | chassis | marker
+  let paintTool = 'brush';  // brush | rect | circle | line | fill | eraser | image
+  let stampImg = null;      // загруженная картинка для штампа
+  let shapeState = null;    // { mesh, part, canvas, snap, B0 } — превью фигуры
+  let sel = { kind: null, i: -1 }; // выбранный объект: part | wheel | marker
   let lastPaintPart = null;
   let lastX = 0, lastY = 0;
   let hovT = 0, hovHit = false; // троттлинг hover-рейкаста (просьба 8)
@@ -508,10 +711,6 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       while (o && (o.userData || {}).wheel === undefined) o = o.parent;
       if (o) return { kind: 'wheel', i: o.userData.wheel };
     }
-    if (robot.chassisMesh.visible) {
-      const ch = raycaster.intersectObject(robot.chassisMesh, false);
-      if (ch.length) return { kind: 'chassis', i: 0 };
-    }
     return null;
   }
 
@@ -536,14 +735,32 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       const rec = markerMeshes[sel.i];
       if (rec) gizmo.attach(rec.mesh);
       gizmo.setMode('move'); // поворот датчика — числом в окне
-    } else if (sel.kind === 'chassis') {
-      robot.chassisMesh.material.emissive.setHex(0x333311);
-      gizmo.detach();
     } else {
       gizmo.detach();
     }
     renderEdit();
     syncPlateSel(); // 📦 Корпус горит, пока корпус выбран (ПН9-5)
+  }
+
+  const SHAPE_LABEL = { box: 'Брусок', cyl: 'Цилиндр', cone: 'Конус', ball: 'Шар', wedge: 'Клин' };
+
+  // Размеры детали по форме (те же поля, что пишет addPart/partMesh)
+  function partSizeRows(p) {
+    if (p.shape === 'cyl' || p.shape === 'cone') {
+      return numRow('⌀, мм', 'r', Math.round((p.r || 0.02) * 1000), 1)
+        + numRow('Высота, мм', 'hgt', Math.round((p.hgt || 0.04) * 1000), 1);
+    }
+    if (p.shape === 'ball') {
+      return numRow('⌀, мм', 'r', Math.round((p.r || 0.02) * 1000), 1);
+    }
+    if (p.shape === 'wedge') {
+      return numRow('Ширина X, мм', 'sx', Math.round((p.sx || 0.06) * 1000), 1)
+        + numRow('Глубина Z, мм', 'sz', Math.round((p.sz || 0.06) * 1000), 1)
+        + numRow('Высота, мм', 'h', Math.round((p.h || 0.06) * 1000), 1);
+    }
+    return numRow('Ширина X, мм', 'sx', Math.round((p.sx || 0.03) * 1000), 1)
+      + numRow('Глубина Z, мм', 'sz', Math.round((p.sz || 0.03) * 1000), 1)
+      + numRow('Высота, мм', 'h', Math.round((p.h || 0.03) * 1000), 1);
   }
 
   // ── Окно редактирования ──
@@ -561,7 +778,13 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     if (sel.kind === 'part') {
       const p = (m.parts || [])[sel.i];
       if (!p) { sel = { kind: null, i: -1 }; hideAnimated(editWin); return; }
-      el.beTitle.textContent = p.shape === 'cyl' ? 'Цилиндр' : 'Брусок';
+      const isChassis = !!p.isChassis;
+      el.beTitle.textContent = isChassis ? 'Корпус (основа)' : (SHAPE_LABEL[p.shape] || 'Деталь');
+      if (isChassis) {
+        el.beTitle.title = 'Корпус — первая деталь mounts.parts[0]: X/Y/Z и поворот двигают блок, размеры/масса/цвет — здесь';
+      } else {
+        el.beTitle.title = SHAPE_LABEL[p.shape] || 'Деталь';
+      }
       html += numRow('X, мм', 'x', Math.round((p.x || 0) * 1000));
       html += numRow('Y (от пола), мм', 'y', Math.round((p.y || 0) * 1000));
       html += numRow('Z, мм', 'z', Math.round((p.z || 0) * 1000));
@@ -571,23 +794,21 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
           <input type="number" data-f="${f}" value="${p[f] || 0}" step="5" min="-180" max="180" title="Поворот вокруг ${f.slice(3)}, °">
           <input type="range" data-f="${f}" value="${p[f] || 0}" step="5" min="-180" max="180" title="Поворот вокруг ${f.slice(3)}, °">
         </span>`).join('')}</div>`;
-      if (p.shape === 'cyl') {
-        html += numRow('⌀, мм', 'r', Math.round((p.r || 0.02) * 1000), 1);
-        html += numRow('Высота, мм', 'hgt', Math.round((p.hgt || 0.04) * 1000), 1);
-      } else {
-        html += numRow('Ширина, мм', 'sx', Math.round((p.sx || 0.03) * 1000), 1);
-        html += numRow('Глубина, мм', 'sz', Math.round((p.sz || 0.03) * 1000), 1);
-        html += numRow('Высота, мм', 'h', Math.round((p.h || 0.03) * 1000), 1);
-      }
-      html += numRow('Масса, кг', 'mass', +(p.mass ?? defaultPartMass).toFixed(3), 0.01, 'min="0" max="50"');
+      html += partSizeRows(p);
+      html += numRow('Масса, кг', 'mass', +(p.mass ?? defaultPartMass).toFixed(3), 0.01, 'min="0" max="100"');
       html += `<div class="num-row"><span class="lb">Цвет</span><input type="color" data-f="color" value="${p.color || '#9aa2b1'}" style="width:40px;height:26px;padding:0"></div>`;
-      const bases = servoBaseList();
-      html += `<div class="num-row"><span class="lb">Серво</span><select data-f="servo" style="flex:1">
-        <option value="-1">— без серво —</option>
-        ${bases.map((_, i) => `<option value="${i}" ${((p.servo | 0) === i) ? 'selected' : ''}>Серво ${i + 1}</option>`).join('')}
-      </select></div>`;
-      el.beDel.style.display = '';
-      el.beDel.innerHTML = bi('trash') + ' Удалить деталь';
+      if (!isChassis) {
+        const bases = servoBaseList();
+        html += `<div class="num-row"><span class="lb">Серво</span><select data-f="servo" style="flex:1">
+          <option value="-1">— без серво —</option>
+          ${bases.map((_, i) => `<option value="${i}" ${((p.servo | 0) === i) ? 'selected' : ''}>Серво ${i + 1}</option>`).join('')}
+        </select></div>`;
+        el.beDel.style.display = '';
+        el.beDel.innerHTML = bi('trash') + ' Удалить деталь';
+      } else {
+        // Корпус — база робота: удалять его нельзя (иного транспорта нет)
+        el.beDel.style.display = 'none';
+      }
     } else if (sel.kind === 'wheel') {
       const w = m.wheels;
       el.beTitle.textContent = 'Колесо';
@@ -598,18 +819,6 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       html += numRow('Скорость ×', 'speed', +(w.speed || 1).toFixed(2), 0.05);
       // Н33-3: подсказка — в тултипе заголовка, не текстом в окне
       el.beTitle.title = 'Стрелки гизмо двигают колесо: X — колея, Z — вынос (оба колеса симметрично); Y — автоматически по диаметру';
-      el.beDel.style.display = 'none';
-    } else if (sel.kind === 'chassis') {
-      const c = m.chassis;
-      el.beTitle.textContent = 'Корпус (основа)';
-      html += `<label class="ap-lbl"><input type="checkbox" data-f="enabled" ${c.enabled !== false ? 'checked' : ''}> Основной блок на модели</label>`;
-      html += `<div class="num-row"><span class="lb">Цвет</span><input type="color" data-f="color" value="${c.color || '#2a332a'}" style="width:40px;height:26px;padding:0"></div>`;
-      html += numRow('Ширина, мм', 'w', Math.round((c.w || 0.18) * 1000), 2);
-      html += numRow('Высота, мм', 'h', Math.round((c.h || 0.075) * 1000), 1);
-      html += numRow('Длина, мм', 'l', Math.round((c.l || 0.24) * 1000), 2);
-      html += numRow('Масса, кг', 'mass', +(c.mass ?? DEFAULT_MOUNTS.chassis.mass).toFixed(3), 0.1, 'min="0.1" max="100"');
-      // Н33-3: подсказка — в тултипе заголовка
-      el.beTitle.title = 'Корпус — обычный блок: размер и цвет меняются здесь; X/Z всегда 0 (центр робота)';
       el.beDel.style.display = 'none';
     } else if (sel.kind === 'marker') {
       const rec = markerMeshes[sel.i];
@@ -677,13 +886,23 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       setV('z', Math.round((p.z || 0) * 1000));
       setV('rotX', p.rotX || 0); setV('rotY', p.rotY || 0); setV('rotZ', p.rotZ || 0);
       setV('mass', +(p.mass ?? defaultPartMass).toFixed(3));
+      setV('color', p.color || '#9aa2b1');
+      if (p.shape === 'cyl' || p.shape === 'cone' || p.shape === 'ball') {
+        setV('r', Math.round((p.r || 0.02) * 1000));
+      }
+      if (p.shape === 'cyl' || p.shape === 'cone') setV('hgt', Math.round((p.hgt || 0.04) * 1000));
+      if (p.shape === 'wedge' || p.shape === 'box') {
+        setV('sx', Math.round((p.sx || 0.03) * 1000));
+        setV('sz', Math.round((p.sz || 0.03) * 1000));
+        setV('h', Math.round((p.h || 0.03) * 1000));
+      }
+      if (!p.isChassis) {
+        el.beBody.querySelectorAll('select[data-f="servo"]').forEach((s) => { s.value = String(p.servo | 0); });
+      }
     } else if (sel.kind === 'wheel') {
       const w = m.wheels;
       setV('track', Math.round((w.track || 0.206) * 1000));
       setV('z', Math.round((w.z || 0) * 1000));
-    } else if (sel.kind === 'chassis') {
-      const c = m.chassis;
-      setV('mass', +(c.mass ?? DEFAULT_MOUNTS.chassis.mass).toFixed(3));
     } else if (sel.kind === 'marker') {
       const rec = markerMeshes[sel.i];
       if (!rec) return;
@@ -707,15 +926,35 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     if (sel.kind === 'part') {
       const p = (m.parts || [])[sel.i];
       if (!p) return;
+      const isChassis = !!p.isChassis;
       if (f === 'x' || f === 'y' || f === 'z') p[f] = num(0, -500, 500);
       else if (f === 'rotX' || f === 'rotY' || f === 'rotZ') p[f] = Math.max(-180, Math.min(180, parseFloat(v) || 0));
-      else if (f === 'r' || f === 'hgt' || f === 'sx' || f === 'sz' || f === 'h') p[f] = num(20, 4, 120);
+      else if (f === 'r') p.r = num(10, 5, 60);
+      else if (f === 'hgt') p.hgt = num(20, 10, 120);
+      else if (f === 'sx' || f === 'sz' || f === 'h') {
+        if (isChassis) {
+          // габарит корпуса — те же пределы, что в chassisCfg (иначе меш/физика разъедутся)
+          if (f === 'h') p.h = num(30, 30, 140);
+          else if (f === 'sx') p.sx = num(80, 80, 300);
+          else p.sz = num(100, 100, 360);
+        } else {
+          p[f] = num(20, 4, 120);
+        }
+      }
       else if (f === 'mass') {
         const n = parseFloat(v);
-        p.mass = Number.isFinite(n) ? Math.max(0, Math.min(50, n)) : defaultPartMass;
+        p.mass = Number.isFinite(n) ? Math.max(isChassis ? 0.1 : 0, Math.min(isChassis ? 100 : 50, n)) : defaultPartMass;
       }
       else if (f === 'color') p.color = v;
-      else if (f === 'servo') p.servo = parseInt(v, 10) | 0;
+      else if (f === 'servo' && !isChassis) p.servo = parseInt(v, 10) | 0;
+      if (isChassis) {
+        // габарит/позиция/масса корпуса меняют физику и высоту над полом
+        robot.applyChassisWheels();
+        // корпус всегда первым элементом
+        const parts = m.parts || [];
+        const ci = parts.findIndex((q) => q && q.isChassis);
+        if (ci > 0) { const [c] = parts.splice(ci, 1); parts.unshift(c); }
+      }
       apply();
       status2('применено');
     } else if (sel.kind === 'wheel') {
@@ -803,7 +1042,10 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     syncPlateSel();
   }
   function closePop() {
-    if (openPop) { hideAnimated(openPop); openPop = null; }
+    if (openPop) {
+      if (openPop === paintPop) cancelShape();
+      hideAnimated(openPop); openPop = null;
+    }
     syncPlateSel();
   }
   // Подсветка плашек (ПН9-5): горит плашка открытого поповера; 🖌 горит,
@@ -812,7 +1054,6 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     el.add.classList.toggle('sel', openPop === addPop);
     el.paint.classList.toggle('sel', paintOn || openPop === paintPop);
     el.save.classList.toggle('sel', openPop === savePop);
-    el.chassis.classList.toggle('sel', sel.kind === 'chassis');
   }
   el.add.addEventListener('click', () => togglePop(addPop));
   el.paint.addEventListener('click', () => {
@@ -822,17 +1063,31 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     syncPlateSel();
   });
   el.save.addEventListener('click', () => togglePop(savePop));
-  // Корпус: вернуть убранный блок и/или открыть его окно редактирования
-  el.chassis.addEventListener('click', () => {
-    const c = robot.mounts.chassis;
-    if (c && c.enabled === false) {
-      c.enabled = true;
-      applyCW();
-      status2('корпус возвращён');
-    }
-    setSel('chassis', 0);
-  });
   el.brushsize.addEventListener('input', () => { el.bsizeV.textContent = el.brushsize.value + ' мм'; });
+  el.tool.addEventListener('change', () => {
+    paintTool = el.tool.value;
+    cancelShape();
+    if (paintTool === 'image') el.file.click(); // выбрать картинку — сразу
+  });
+  el.imgBtn.addEventListener('click', () => el.file.click());
+  el.file.addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        stampImg = img;
+        paintTool = 'image';
+        el.tool.value = 'image';
+        status2('картинка выбрана — кликните по грани робота');
+      };
+      img.onerror = () => status2('не удалось прочитать картинку');
+      img.src = String(rd.result);
+    };
+    rd.readAsDataURL(f);
+  });
 
   // ── Добавление деталей и устройств ──
   // Точка на роботе под курсором для дропа (просьба 7): корпус/детали,
@@ -859,18 +1114,30 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
   const clampV = (v, lim) => Math.max(-lim, Math.min(lim, v));
 
   const addPart = (shape, pos) => {
-    const m = robot.mounts;
+    const m = normalizeMounts(robot.mounts);
     if (!Array.isArray(m.parts)) m.parts = [];
-    if (m.parts.length >= 24) { status2('максимум 24 детали'); return; }
-    const p = shape === 'cyl'
-      ? { shape, x: 0, y: 0.10, z: 0.02, r: 0.015, hgt: 0.06, rotX: 0, rotY: 0, rotZ: 0, color: '#9aa2b1', servo: -1, mass: defaultPartMass }
-      : { shape, x: 0, y: 0.10, z: 0.02, sx: 0.03, sz: 0.03, h: 0.04, rotX: 0, rotY: 0, rotZ: 0, color: '#9aa2b1', servo: -1, mass: defaultPartMass };
+    if (m.parts.length >= 24) { status2('максимум 24 деталей (включая корпус)'); return; }
+    const base = {
+      x: 0, y: 0.10, z: 0.02,
+      rotX: 0, rotY: 0, rotZ: 0,
+      color: '#9aa2b1', servo: -1, mass: defaultPartMass,
+    };
+    const p = shape === 'cyl' || shape === 'cone'
+      ? { ...base, shape, r: 0.015, hgt: 0.06 }
+      : shape === 'ball'
+        ? { ...base, shape, r: 0.03 }
+        : shape === 'wedge'
+          ? { ...base, shape, sx: 0.06, sz: 0.06, h: 0.06 }
+          : { ...base, shape, sx: 0.03, sz: 0.03, h: 0.04 };
     if (pos) {
       p.x = clampV(pos.x, xlim() + 0.02);
       p.z = clampV(pos.z, zlim() + 0.02);
       p.y = Math.max(0.004, Math.min(YMAX, pos.y));
     }
     m.parts.push(p);
+    // корпус обязан оставаться первым
+    const cp = m.parts.find((q) => q && q.isChassis);
+    if (cp && m.parts[0] !== cp) { m.parts = m.parts.filter((q) => q !== cp); m.parts.unshift(cp); }
     closePop();
     apply();
     setSel('part', m.parts.length - 1);
@@ -905,7 +1172,7 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
 
   addPop.querySelectorAll('.add-card').forEach((btn) => {
     const shape = btn.dataset.shape;
-    const label = shape === 'cyl' ? 'Цилиндр' : 'Брусок';
+    const label = SHAPE_LABEL[shape] || 'Деталь';
     btn.addEventListener('click', () => { if (ghostAteClick()) return; addPart(shape); });
     // перетаскивание карточки на робота (просьба 7)
     btn.addEventListener('pointerdown', (e) => startGhostDrag(e, label, (ev) => {
@@ -1032,14 +1299,10 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     lastX = e.clientX; lastY = e.clientY;
     if (e.button !== 0) return; // ПКМ — поворот, колесо — зум/панорама: это делает риг
     if (paintOn) {
-      // кисть забирает ВЕСЬ левый клик: мимо детали — просто ничего не делаем
-      // (раньше промах проваливался в выбор/гизмо и камеру крутила орбита —
-      // отсюда «рисование через раз»: камера съезжала прямо во время мазка)
-      const hit = rayPart(e);
-      if (!hit) return;
-      mode = 'paint';
-      hit.object.userData._lastStamp = null; // новый мазок не тянется от старого
-      paintPartAt(e);
+      // кисть/инструменты забирают ВЕСЬ левый клик: мимо детали — ничего
+      // не делаем (раньше промах проваливался в выбор/гизмо и камеру крутила
+      // орбита — «рисование через раз»: камера съезжала во время мазка)
+      if (!paintBegin(e)) return;
       try { canvas().setPointerCapture(e.pointerId); } catch { /* синтетика */ }
       return;
     }
@@ -1093,7 +1356,9 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
       // coalesced-события: промежуточные точки между frame'ами — мазок без разрывов
       const evs = (typeof e.getCoalescedEvents === 'function' && e.getCoalescedEvents().length)
         ? e.getCoalescedEvents() : [e];
-      for (const ev of evs) paintPartAt(ev);
+      for (const ev of evs) paintPartAt(ev, paintTool === 'eraser');
+    } else if (mode === 'shape') {
+      shapeMove(e);
     } else if (mode === 'gizmo') {
       gizmo.move(e);
     } else if (mode === 'partdrag') {
@@ -1115,8 +1380,10 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     }
   });
 
-  const endDrag = () => {
+  const endDrag = (e) => {
     if (mode === 'gizmo') gizmo.up();
+    if (mode === 'shape') shapeCommit(e);
+    if (mode === 'shape') mode = 'paint'; // фигуру уже нарисовали — фиксируем tex
     if (mode === 'paint' && lastPaintPart) {
       // зафиксировать канвас детали в part.tex (иначе рисунок пропадёт)
       const { part, mesh } = lastPaintPart;

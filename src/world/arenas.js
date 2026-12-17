@@ -3698,8 +3698,11 @@ class MazeJudge extends BaseJudge {
   constructor(exit) {
     super('Лабиринт');
     this.exit = exit; // { x, z, r }
-    // Правила (редактор арены): лимит времени, предел столкновений. 0 = выкл.
-    this.rules = { timeLimit: 0, maxHits: 0 };
+    // Н40: чекпоинты на лабиринте — обязательный порядок до выхода
+    this.checkpoints = [];
+    this.nextCp = 0;
+    // Правила (редактор арены): лимит времени, предел столкновений, обязательность чекпоинтов. 0 = выкл.
+    this.rules = { timeLimit: 0, maxHits: 0, requireCheckpoints: true };
   }
 
   reset() {
@@ -3708,15 +3711,29 @@ class MazeJudge extends BaseJudge {
     this._hitCooldown = 0;
     this._leftStart = false;
     this._sx = null; this._sz = null;
+    this.nextCp = 0;
   }
 
   _update(dt, robot, sensors) {
     if (this.finished) return;
     const p = robot.body.position;
     const R = this.rules || {};
+    const cps = this.checkpoints || [];
 
     if (this._sx === null) { this._sx = p.x; this._sz = p.z; }
     if (Math.hypot(p.x - this._sx, p.z - this._sz) > 0.2) this._leftStart = true;
+
+    // Н40: чекпоинты засчитываются по порядку, в радиусе c.r
+    while (this.nextCp < cps.length
+      && Math.hypot(p.x - cps[this.nextCp].x, p.z - cps[this.nextCp].z) < (cps[this.nextCp].r ?? 0.3)) {
+      this.nextCp++;
+      this.addEvent(`чекпоинт ${this.nextCp}/${cps.length}`, 'good');
+    }
+    const needCps = R.requireCheckpoints !== false && cps.length > 0;
+    if (needCps && this.nextCp < cps.length) {
+      this.progressText = `чекпоинты ${this.nextCp}/${cps.length} · выход`;
+      return; // сначала все чекпоинты, потом выход
+    }
 
     if (R.timeLimit > 0 && this.time >= R.timeLimit) {
       this.finish(`Время вышло (${R.timeLimit} с), столкновений: ${this.hits}`);
@@ -3775,6 +3792,7 @@ export class MazeArena extends BaseArena {
     this._routeDefaults = {
       start: { x: this.startPose.x, z: this.startPose.z, yawDeg: this.startPose.yawDeg || 0 },
       exit: { x: exit.x, z: exit.z },
+      cps: [],
       rules: { ...this.judge.rules },
     };
     const ov = loadRoute('maze');
@@ -3792,6 +3810,12 @@ export class MazeArena extends BaseArena {
       this.judge.exit.x = ov.exit.x;
       this.judge.exit.z = ov.exit.z;
     }
+    // Н40: чекпоинты (в т.ч. сохранённые старыми версиями — их не было)
+    if (Array.isArray(ov.cps)) {
+      this.judge.checkpoints = ov.cps
+        .filter((c) => c && Number.isFinite(c.x) && Number.isFinite(c.z))
+        .map((c) => ({ x: c.x, z: c.z, r: Number.isFinite(c.r) ? c.r : 0.3 }));
+    }
     if (ov.rules && typeof ov.rules === 'object') {
       this.judge.rules = { ...this.judge.rules, ...ov.rules };
     }
@@ -3805,6 +3829,7 @@ export class MazeArena extends BaseArena {
     this.startPose.yawDeg = d.start.yawDeg || 0;
     this.judge.exit.x = d.exit.x;
     this.judge.exit.z = d.exit.z;
+    this.judge.checkpoints = (d.cps || []).map((c) => ({ x: c.x, z: c.z, r: c.r ?? 0.3 }));
     this.judge.rules = { ...d.rules };
     if (this._canvas) this._composite();
   }
@@ -3829,6 +3854,10 @@ export class MazeArena extends BaseArena {
     this.drawOnFloor(ctx, s.x - 0.15, s.z - 0.15, 0.3, 0.3, 'rgb(180,200,235)');
     this.drawOnFloor(ctx, e.x - 0.3, e.z - 0.3, 0.6, 0.6, 'rgb(110,195,120)');
     this.drawOnFloor(ctx, e.x - 0.18, e.z - 0.18, 0.36, 0.36, 'rgb(150,215,155)');
+    // Н40: чекпоинты — оранжевые точки перед выходом
+    for (const c of this.judge.checkpoints || []) {
+      this.drawOnFloor(ctx, c.x - 0.03, c.z - 0.03, 0.06, 0.06, 'rgb(230,140,40)');
+    }
     // (flushFloor не нужен: build() создаёт CanvasTexture уже после отрисовки)
   }
 
@@ -3935,9 +3964,12 @@ class KegelJudge extends BaseJudge {
   constructor(exit) {
     super('Кегли');
     this.exit = exit; // { x, z, r }
+    // Н40: чекпоинты на кеглях — обязательный порядок до финишной зоны
+    this.checkpoints = [];
+    this.nextCp = 0;
     this.pins = [];   // [{ x0, z0, y0, body }] — заполняет арена в _buildProps
-    // Правила (редактор арены): лимит времени, предел толчков. 0 = выкл.
-    this.rules = { timeLimit: 0, maxHits: 0 };
+    // Правила (редактор арены): лимит времени, предел толчков, обязательность чекпоинтов. 0 = выкл.
+    this.rules = { timeLimit: 0, maxHits: 0, requireCheckpoints: true };
   }
 
   reset() {
@@ -3945,6 +3977,7 @@ class KegelJudge extends BaseJudge {
     this.knocked = 0;
     this.hits = 0;
     this._hitCooldown = 0;
+    this.nextCp = 0;
     // вернуть кегли на места: сброс скетча = новый прогон с целыми кеглями.
     // pins появляются после super() — при первом вызове из конструктора их нет
     for (const k of this.pins || []) {
@@ -3961,8 +3994,18 @@ class KegelJudge extends BaseJudge {
     if (this.finished) return;
     const p = robot.body.position;
     const R = this.rules || {};
+    const cps = this.checkpoints || [];
 
-    if (R.timeLimit > 0 && this.time >= R.timeLimit) {
+    while (this.nextCp < cps.length
+      && Math.hypot(p.x - cps[this.nextCp].x, p.z - cps[this.nextCp].z) < (cps[this.nextCp].r ?? 0.3)) {
+      this.nextCp++;
+      this.addEvent(`чекпоинт ${this.nextCp}/${cps.length}`, 'good');
+    }
+    const needCps = R.requireCheckpoints !== false && cps.length > 0;
+    if (needCps && this.nextCp < cps.length) {
+      this.progressText = `чекпоинты ${this.nextCp}/${cps.length} · финиш`;
+      return;
+    }
       this.finish(`Время вышло (${R.timeLimit} с). Кеглей сбито: ${this.knocked}/${this.pins.length}, толчков: ${this.hits}`);
       return;
     }
@@ -4017,6 +4060,7 @@ export class KegelArena extends BaseArena {
     this._routeDefaults = {
       start: { x: this.startPose.x, z: this.startPose.z, yawDeg: this.startPose.yawDeg || 0 },
       exit: { x: this.judge.exit.x, z: this.judge.exit.z },
+      cps: [],
       rules: { ...this.judge.rules },
     };
     const ov = loadRoute('kegely');
@@ -4034,6 +4078,12 @@ export class KegelArena extends BaseArena {
       this.judge.exit.x = ov.exit.x;
       this.judge.exit.z = ov.exit.z;
     }
+    // Н40: чекпоинты (в т.ч. сохранённые старыми версиями — их не было)
+    if (Array.isArray(ov.cps)) {
+      this.judge.checkpoints = ov.cps
+        .filter((c) => c && Number.isFinite(c.x) && Number.isFinite(c.z))
+        .map((c) => ({ x: c.x, z: c.z, r: Number.isFinite(c.r) ? c.r : 0.3 }));
+    }
     if (ov.rules && typeof ov.rules === 'object') {
       this.judge.rules = { ...this.judge.rules, ...ov.rules };
     }
@@ -4047,6 +4097,7 @@ export class KegelArena extends BaseArena {
     this.startPose.yawDeg = d.start.yawDeg || 0;
     this.judge.exit.x = d.exit.x;
     this.judge.exit.z = d.exit.z;
+    this.judge.checkpoints = (d.cps || []).map((c) => ({ x: c.x, z: c.z, r: c.r ?? 0.3 }));
     this.judge.rules = { ...d.rules };
     if (this._canvas) this._composite();
   }
@@ -4061,6 +4112,10 @@ export class KegelArena extends BaseArena {
     this.drawOnFloor(ctx, s.x - 0.15, s.z - 0.15, 0.3, 0.3, 'rgb(180,200,235)');
     this.drawOnFloor(ctx, e.x - 0.35, e.z - 0.35, 0.7, 0.7, 'rgb(110,195,120)');
     this.drawOnFloor(ctx, e.x - 0.21, e.z - 0.21, 0.42, 0.42, 'rgb(150,215,155)');
+    // Н40: чекпоинты — оранжевые точки перед финишной зоной
+    for (const c of this.judge.checkpoints || []) {
+      this.drawOnFloor(ctx, c.x - 0.03, c.z - 0.03, 0.06, 0.06, 'rgb(230,140,40)');
+    }
   }
 
   _buildProps(scene, world) {

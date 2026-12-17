@@ -6,7 +6,7 @@
 
 import * as CANNON from 'cannon-es';
 import * as THREE from 'three';
-import { remapBoxAtlasUV } from '../world/arenas.js';
+import { remapBoxAtlasUV, makeWedgeGeometry } from '../world/arenas.js';
 
 export const WHEEL_R = 0.033;
 export const MAX_WHEEL_OMEGA = 30; // рад/с ≈ 1 м/с
@@ -69,10 +69,20 @@ export const DEFAULT_MOUNTS = {
     { type: 'servo', pin: 10, x: -0.05, z: -0.05, height: 0, pitchDeg: 0, yawDeg: 0, rollDeg: 0 }, // сервопривод №2
     { type: 'color', pin: 18, x: 0.035, z: 0.098, height: 0.004, pitchDeg: 0, yawDeg: 0, rollDeg: 0 }, // датчик цвета (A4): RGB вниз
   ],
-  // Детали 3D-модели (редактор робота): визуальные боксы/цилиндры без физики.
-  // servo >= 0 — деталь крепится к качалке сервопривода и вращается с ней.
+  // Детали 3D-модели (редактор робота): визуальные боксы/цилиндры/конусы/
+  // шары/клины без физики. Первый элемент — корпус (isChassis), он же
+  // источник габаритов/массы/цвета основного блока. servo >= 0 — деталь
+  // крепится к качалке сервопривода и вращается с ней.
   // У каждой детали есть mass (кг); если поля нет — берётся defaultPartMass.
-  parts: [],
+  parts: [
+    {
+      isChassis: true, shape: 'box',
+      x: 0, y: 0.055, z: 0,
+      sx: 0.18, sz: 0.24, h: 0.075,
+      rotX: 0, rotY: 0, rotZ: 0,
+      color: '#2a332a', mass: 0.9, servo: -1,
+    },
+  ],
 };
 
 const CHASSIS = { w: 0.18, h: 0.075, l: 0.24 };
@@ -85,16 +95,93 @@ const TIP_MIN_SPEED = 0.3;     // м/с по нормали контакта: н
 export { CHASSIS, CHASSIS_Y };
 
 // ── Конфигурация корпуса/колёс с зажимом в разумные пределы ──
-export function chassisCfg(mounts) {
-  const c = (mounts && mounts.chassis) || DEFAULT_MOUNTS.chassis;
+// Корпус — первый элемент mounts.parts с флагом isChassis (объект того же
+// редактора, что и остальные детали). mounts.chassis остаётся только для
+// старых конфигураций: если корпусной детали нет, она создаётся из него.
+export function getChassisPart(mounts) {
+  if (!mounts || typeof mounts !== 'object') return null;
+  if (!Array.isArray(mounts.parts)) mounts.parts = [];
+  const existing = mounts.parts.find((p) => p && p.isChassis);
+  if (existing) return existing;
+  const legacy = mounts.chassis && typeof mounts.chassis === 'object'
+    ? mounts.chassis
+    : DEFAULT_MOUNTS.chassis;
+  const y = legacyY(mounts, legacy);
+  const part = {
+    isChassis: true, shape: 'box',
+    x: 0, y, z: 0,
+    sx: (+legacy.w || CHASSIS.w),
+    sz: (+legacy.l || CHASSIS.l),
+    h: (+legacy.h || CHASSIS.h),
+    rotX: 0, rotY: 0, rotZ: 0,
+    color: legacy.color || '#2a332a',
+    mass: _numOr(legacy.mass, DEFAULT_MOUNTS.chassis.mass),
+    servo: -1,
+  };
+  mounts.parts.unshift(part);
+  return part;
+}
+
+// Высота центра корпуса над полом для старой схемы (до появления isChassis).
+function legacyY(mounts, c) {
   const enabled = c.enabled !== false;
+  return 0.015 + (enabled ? (+c.h || CHASSIS.h) : 0.02) / 2 + 0.0025;
+}
+
+// Привести mounts к текущей схеме: parts[0] — корпус, схема деталей валидна.
+export function normalizeMounts(mounts) {
+  if (!mounts || typeof mounts !== 'object') return JSON.parse(JSON.stringify(DEFAULT_MOUNTS));
+  if (!Array.isArray(mounts.parts)) mounts.parts = [];
+  if (!Array.isArray(mounts.devices)) mounts.devices = JSON.parse(JSON.stringify(DEFAULT_MOUNTS.devices));
+  if (!mounts.wheels || typeof mounts.wheels !== 'object') {
+    mounts.wheels = JSON.parse(JSON.stringify(DEFAULT_MOUNTS.wheels));
+  }
+  if (!mounts.chassis || typeof mounts.chassis !== 'object') {
+    mounts.chassis = JSON.parse(JSON.stringify(DEFAULT_MOUNTS.chassis));
+  }
+  // оставляем только известные формы; корпус (box) обязателен
+  const seenChassis = mounts.parts.some((p) => p && p.isChassis);
+  mounts.parts = mounts.parts
+    .filter((p) => p && (p.shape === 'box' || p.shape === 'cyl' || p.shape === 'cone' || p.shape === 'ball' || p.shape === 'wedge'))
+    .map((p) => {
+      const q = { ...p };
+      if (!Number.isFinite(+q.mass)) q.mass = defaultPartMass;
+      return q;
+    });
+  if (!seenChassis) getChassisPart(mounts);
+  // Корпус обязан быть первым элементом parts[]
+  const cp = mounts.parts.find((p) => p && p.isChassis);
+  if (cp && mounts.parts[0] !== cp) {
+    mounts.parts = mounts.parts.filter((p) => p !== cp);
+    mounts.parts.unshift(cp);
+  }
+  // синхронизируем legacy-объект, чтобы внешние коды/старые сохранения видели те же габариты
+  if (cp) {
+    mounts.chassis = {
+      enabled: true,
+      w: cp.sx, h: cp.h, l: cp.sz,
+      mass: cp.mass,
+      color: cp.color,
+    };
+  }
+  return mounts;
+}
+
+// Конфигурация корпуса/колёс с зажимом в разумные пределы.
+// Корпус берётся из parts[0].isChassis (sx/sz/h/mass/color); mounts.chassis —
+// фолбэк для старых сохранений.
+export function chassisCfg(mounts) {
+  const parts = mounts && Array.isArray(mounts.parts) ? mounts.parts : [];
+  const cp = parts.find((p) => p && p.isChassis) || null;
+  const c = cp || (mounts && mounts.chassis) || DEFAULT_MOUNTS.chassis;
+  const enabled = cp ? true : c.enabled !== false;
   return {
     enabled,
-    w: Math.max(0.08, Math.min(0.30, +c.w || CHASSIS.w)),
-    h: Math.max(0.03, Math.min(0.14, +c.h || CHASSIS.h)),
-    l: Math.max(0.10, Math.min(0.36, +c.l || CHASSIS.l)),
-    mass: _numOr(c.mass, ROBOT_MASS_DEFAULT),
-    color: c.color || '#2a332a',
+    w: Math.max(0.08, Math.min(0.30, cp ? (+cp.sx || CHASSIS.w) : (+c.w || CHASSIS.w))),
+    h: Math.max(0.03, Math.min(0.14, cp ? (+cp.h || CHASSIS.h) : (+c.h || CHASSIS.h))),
+    l: Math.max(0.10, Math.min(0.36, cp ? (+cp.sz || CHASSIS.l) : (+c.l || CHASSIS.l))),
+    mass: _numOr(cp ? cp.mass : c.mass, ROBOT_MASS_DEFAULT),
+    color: cp ? (cp.color || '#2a332a') : (c.color || '#2a332a'),
   };
 }
 
@@ -110,8 +197,15 @@ export function wheelsCfg(mounts) {
 }
 
 // Высота корпуса над полом: низ корпуса висит на 2.5 мм над касторами
-// (r=12 мм) — как у заводской модели.
+// (r=12 мм) — как у заводской модели. Для корпусной детали (isChassis) её Y
+// и есть высота центра, поэтому меняя её в редакторе, двигается весь робот.
 export function chassisYOf(mounts) {
+  const parts = mounts && Array.isArray(mounts.parts) ? mounts.parts : [];
+  const cp = parts.find((p) => p && p.isChassis) || null;
+  if (cp) {
+    const y = +cp.y;
+    return Number.isFinite(y) ? Math.max(0.03, Math.min(0.6, y)) : 0.055;
+  }
   const c = chassisCfg(mounts);
   return 0.015 + (c.enabled ? c.h : 0.02) / 2 + 0.0025;
 }
@@ -119,7 +213,11 @@ export function chassisYOf(mounts) {
 // Ключ конфигурации корпуса/колёс: пересобирать меши/физику только при изменении
 export function chassisKey(mounts) {
   const c = chassisCfg(mounts), w = wheelsCfg(mounts);
-  return [c.enabled ? 1 : 0, c.w, c.h, c.l, c.mass, c.color, w.r, w.width, w.track, w.z].join('|');
+  const cp = mounts && mounts.parts ? mounts.parts.find((p) => p && p.isChassis) : null;
+  return [
+    c.enabled ? 1 : 0, c.w, c.h, c.l, c.mass, c.color,
+    cp ? [+cp.x || 0, +cp.y || 0, +cp.z || 0, +cp.rotX || 0, +cp.rotY || 0, +cp.rotZ || 0].join(',') : '-',
+    w.r, w.width, w.track, w.z].join('|');
 }
 
 // ── Фабрики 3D-моделей датчиков и моторов (общие для штатной механики
@@ -585,11 +683,21 @@ export function applyParts(mounts, robot) {
   const baseY = robot.chassisY ? robot.chassisY() : CHASSIS_Y; // высота корпуса над полом
   const hEff = robot.chassisHEff ? robot.chassisHEff() : CHASSIS.h;
 
+  let chassisMesh = null;
   for (let i = 0; i < (mounts.parts || []).length; i++) {
     const p = mounts.parts[i];
     const mesh = partMesh(p);
     if (!mesh) continue;
     mesh.userData.partIdx = i; // редактор находит деталь по индексу
+    if (p.isChassis) {
+      // Корпус — обычная первая деталь: тот же меш, что и раньше назывался
+      // chassisMesh, чтобы гизмо/подсветка/пики видели его как часть №0.
+      // Добавляем в группу (continue выше пропускает обычную ветку добавления).
+      robot.group.add(mesh);
+      chassisMesh = mesh;
+      mesh.userData.chassis = true;
+      continue;
+    }
     const s = p.servo | 0;
     if (s >= 0 && s < S && servos[s] && servos[s].arm) {
       const b = servoBase[s];
@@ -608,16 +716,51 @@ export function applyParts(mounts, robot) {
       g.add(mesh);
     }
   }
+
+  // Переключитель chassisMesh на меш корпусной детали (или создать его, если
+  // детали нет — нормализовать mounts должны, но на всякий случай).
+  const oldChassis = robot.chassisMesh;
+  if (chassisMesh) {
+    if (oldChassis && oldChassis !== chassisMesh) {
+      if (oldChassis.parent) oldChassis.parent.remove(oldChassis);
+      oldChassis.traverse?.((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material && o.material.dispose) o.material.dispose();
+      });
+    }
+    robot.chassisMesh = chassisMesh;
+  } else {
+    // Фолбэк: сделана только старая схема mounts.chassis
+    const c = chassisCfg(mounts);
+    if (!oldChassis) {
+      const fm = new THREE.Mesh(new THREE.BoxGeometry(c.w, c.h, c.l),
+        new THREE.MeshStandardMaterial({ color: new THREE.Color(c.color), roughness: 0.7 }));
+      fm.userData.chassis = true;
+      robot.group.add(fm);
+      robot.chassisMesh = fm;
+    } else {
+      oldChassis.geometry.dispose();
+      oldChassis.geometry = new THREE.BoxGeometry(c.w, c.h, c.l);
+      oldChassis.material.color.set(c.color);
+      oldChassis.position.set(0, 0, 0);
+      oldChassis.rotation.set(0, 0, 0);
+      robot.chassisMesh = oldChassis;
+    }
+  }
 }
 
-// Меш детали: box (sx/sz/h) или cyl (r/hgt); цвет и опциональная текстура.
-// Текстура box — атлас 3×2 (по ячейке на грань): UV граней BoxGeometry
-// совпадают, без атласа мазок кисти «протекал» на все грани сразу.
+// Меш детали: box (sx/sz/h) или cyl (r/hgt); поддерживаются также cone,
+// ball и wedge (те же формы, что в палитре редактора арены). Текстура box/клина
+// — атлас 3×2 (по ячейке на грань): UV граней BoxGeometry/клина совпадают,
+// без атласа мазок кисти «протекал» на все грани сразу.
 function partMesh(p) {
   const color = new THREE.Color(p.color || '#9aa2b1');
   const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
   let geo;
   if (p.shape === 'cyl') geo = new THREE.CylinderGeometry(p.r || 0.02, p.r || 0.02, p.hgt || 0.04, 20);
+  else if (p.shape === 'cone') geo = new THREE.ConeGeometry(p.r || 0.02, p.hgt || 0.04, 20);
+  else if (p.shape === 'ball') geo = new THREE.SphereGeometry(p.r || 0.02, 20, 14);
+  else if (p.shape === 'wedge') geo = makeWedgeGeometry(p.sx || 0.06, p.h || 0.06, p.sz || 0.06);
   else geo = new THREE.BoxGeometry(p.sx || 0.03, p.h || 0.03, p.sz || 0.03);
   const m = new THREE.Mesh(geo, mat);
   m.castShadow = true;
@@ -626,13 +769,13 @@ function partMesh(p) {
   if (p.tex) {
     const img = new Image();
     img.onload = () => {
-      const box = geo.type === 'BoxGeometry';
+      const atlas = !!(geo.userData && geo.userData.atlasUV) || geo.type === 'BoxGeometry';
       // UV в ячейки атласа + белый цвет материала: иначе map умножается на
       // цвет детали и мазок кисти на тёмных деталях становится невидимым
-      if (box) remapBoxAtlasUV(geo);
+      if (atlas) remapBoxAtlasUV(geo);
       mat.color.setHex(0xffffff);
       const c = document.createElement('canvas');
-      c.width = box ? 768 : 256; c.height = box ? 512 : 256;
+      c.width = atlas ? 768 : 256; c.height = atlas ? 512 : 256;
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       const t = new THREE.CanvasTexture(c);
       t.colorSpace = THREE.SRGBColorSpace;
@@ -708,6 +851,29 @@ function _partInertia(p) {
     const h = Math.max(0.001, +p.hgt || 0.04);
     // цилиндр с осью Y (как CylinderGeometry)
     I = _m3Diag((m / 12) * (3 * r * r + h * h), (m / 2) * r * r, (m / 12) * (3 * r * r + h * h));
+  } else if (p.shape === 'cone') {
+    const r = Math.max(0.001, +p.r || 0.02);
+    const h = Math.max(0.001, +p.hgt || 0.04);
+    // конус: ось Y — симметричный момент, поперечные — приближённо
+    I = _m3Diag(
+      (3 / 80) * m * (r * r + h * h),
+      (3 / 10) * m * r * r,
+      (3 / 80) * m * (r * r + h * h),
+    );
+  } else if (p.shape === 'ball') {
+    const r = Math.max(0.001, +p.r || 0.02);
+    I = _m3Diag((2 / 5) * m * r * r, (2 / 5) * m * r * r, (2 / 5) * m * r * r);
+  } else if (p.shape === 'wedge') {
+    // клин приближённо как бокс с габаритом sx/h/sz (физики у деталей нет,
+    // важны только COM/инерция для баланса робота)
+    const sx = Math.max(0.001, +p.sx || 0.06);
+    const h = Math.max(0.001, +p.h || 0.06);
+    const sz = Math.max(0.001, +p.sz || 0.06);
+    I = _m3Diag(
+      (m / 12) * (h * h + sz * sz),
+      (m / 12) * (sx * sx + sz * sz),
+      (m / 12) * (sx * sx + h * h),
+    );
   } else {
     const sx = Math.max(0.001, +p.sx || 0.03);
     const h = Math.max(0.001, +p.h || 0.03);
@@ -743,7 +909,7 @@ export class Robot {
   constructor(world, scene, mounts) {
     this.world = world;
     this.scene = scene;
-    this.mounts = mounts || JSON.parse(JSON.stringify(DEFAULT_MOUNTS));
+    this.mounts = normalizeMounts(mounts || JSON.parse(JSON.stringify(DEFAULT_MOUNTS)));
 
     // ── Материалы ──
     this.matChassis = new CANNON.Material('chassis');
@@ -760,7 +926,7 @@ export class Robot {
     this.mounts.chassis.mass = _numOr(this.mounts.chassis.mass, DEFAULT_MOUNTS.chassis.mass);
     if (Array.isArray(this.mounts.parts)) {
       this.mounts.parts = this.mounts.parts.map((p) => {
-        if (!p || (p.shape !== 'box' && p.shape !== 'cyl')) return p;
+        if (!p || !['box', 'cyl', 'cone', 'ball', 'wedge'].includes(p.shape)) return p;
         const mass = _numOr(p.mass, defaultPartMass);
         return mass === p.mass ? p : { ...p, mass };
       });
@@ -844,7 +1010,9 @@ export class Robot {
     }];
     const chassisY = chassisYOf(m);
     for (const p of m.parts || []) {
-      if (!p || (p.shape !== 'box' && p.shape !== 'cyl')) continue;
+      // Корпус учтён отдельным компонентом (chassisCfg) — не считаем дважды
+      if (!p || p.isChassis) continue;
+      if (!(p.shape === 'box' || p.shape === 'cyl' || p.shape === 'cone' || p.shape === 'ball' || p.shape === 'wedge')) continue;
       const pm = _partMass(p);
       if (!(pm > 0)) continue; // нулевая масса не влияет на COM/инерцию
       const { I } = _partInertia(p);
@@ -1003,7 +1171,9 @@ export class Robot {
 
     // ── Меши ──
     this.chassisMesh.visible = c.enabled;
-    if (c.enabled) {
+    const cpPart = this.mounts.parts ? this.mounts.parts.find((p) => p && p.isChassis) : null;
+    if (c.enabled && (!cpPart || cpPart.shape === 'box')) {
+      // корпусная деталь-брусок: геометрию/цвет берём из её габаритов
       this.chassisMesh.geometry.dispose();
       this.chassisMesh.geometry = new THREE.BoxGeometry(c.w, c.h, c.l);
       this.chassisMesh.material.color.set(c.color || '#2a332a');

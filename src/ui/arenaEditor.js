@@ -2794,6 +2794,16 @@ export function createArenaEditor({ app }) {
   // ── Маршрут и правила (трассы: старт/финиш + чекпоинты; зоны: выход/финиш) ──
   // Н5: различаем арены по возможностям судьи (track/exit), а не по имени.
   // Н19-5: у трасс появляется отдельный финиш, у арен с выходом — свой старт.
+  // Н40: единый доступ к чекпоинтам — у трасс (track.checkpoints) и у
+  // арен с выходом (judge.checkpoints; лабиринт/кегли). Возвращает массив или null.
+  function routeCheckpoints(a) {
+    if (!a || !a.judge) return null;
+    if (a.judge.track) return a.judge.track.checkpoints;
+    if (Array.isArray(a.judge.checkpoints)) return a.judge.checkpoints;
+    return null;
+  }
+  function cpDefaultR(a) { return a.judge.track ? 0.12 : 0.3; }
+
   function pickRouteMarker(p) {
     const a = app.arena;
     if (!a || !a.judge) return null;
@@ -2812,11 +2822,13 @@ export function createArenaEditor({ app }) {
     if (a.judge.exit) {
       const e = a.judge.exit;
       const sp = a.startPose;
-      // выход (крупная зона) и старт — кто ближе к курсору, тот и тащим
+      const cps = routeCheckpoints(a);
+      // выход (крупная зона), старт и чекпоинты — кто ближе к курсору, тот и тащим
       const cand = [
         { kind: 'exit', x: e.x, z: e.z, r: 0.45 },
         { kind: 'start', x: sp.x, z: sp.z, r: 0.18 },
       ];
+      if (cps) cps.forEach((c, i) => cand.push({ kind: 'cp', i, x: c.x, z: c.z, r: 0.25 }));
       let best = null, bd = Infinity;
       for (const c of cand) {
         const d = Math.hypot(p.x - c.x, p.z - c.z);
@@ -2839,8 +2851,8 @@ export function createArenaEditor({ app }) {
       const f = a.judge.track && a.judge.track.finish;
       if (f) { f.x = x; f.z = z; }
     } else if (routeDrag.kind === 'cp') {
-      a.judge.track.checkpoints[routeDrag.i].x = x;
-      a.judge.track.checkpoints[routeDrag.i].z = z;
+      const cps = routeCheckpoints(a);
+      if (cps && cps[routeDrag.i]) { cps[routeDrag.i].x = x; cps[routeDrag.i].z = z; }
     } else if (routeDrag.kind === 'exit') {
       a.judge.exit.x = x; a.judge.exit.z = z;
     }
@@ -2863,29 +2875,37 @@ export function createArenaEditor({ app }) {
         rules: { ...a.judge.rules },
       });
     } else if (a.judge.exit) {
+      const cps = routeCheckpoints(a);
       saveRoute(a.name, {
         exit: { x: +a.judge.exit.x.toFixed(3), z: +a.judge.exit.z.toFixed(3) },
         start: { x: +a.startPose.x.toFixed(3), z: +a.startPose.z.toFixed(3), yaw: a.startPose.yawDeg || 0 }, // Н19-5/Н31-1
+        cps: cps ? cps.map((c) => ({ x: +c.x.toFixed(3), z: +c.z.toFixed(3), r: +(c.r ?? 0.3).toFixed(3) })) : [],
         rules: { ...a.judge.rules },
       });
     }
+    // Н40: 3D-стрелки маршрута обновляются после любого сохранения маршрута
+    if (typeof app.updateRouteArrows === 'function') app.updateRouteArrows();
   }
 
   function syncRulesUI() {
     const a = app.arena;
     const isLine = !!a && a.judge && !!a.judge.track;
     const isMaze = !!a && a.judge && !!a.judge.exit;
+    const cps = routeCheckpoints(a);
     if (!isLine && !isMaze) return;
     const R = a.judge.rules || {};
     el.rtime.value = R.timeLimit || 0;
     el.rmax.value = isLine ? (R.maxOffs || 0) : (R.maxHits || 0);
     el.rmaxlbl.textContent = isLine ? 'Макс. сходов' : 'Макс. столкновений';
-    el.rcpsRow.style.display = isLine ? '' : 'none';
-    if (isLine) el.rcps.checked = R.requireCheckpoints !== false;
-    // Н19-5: чекпоинты и отдельный финиш — только у трасс; у арен с выходом
-    // старт двигается прямо на поле (маркер-ручка)
-    el.rcpadd.style.display = isLine ? '' : 'none';
-    el.rcpdel.style.display = isLine ? '' : 'none';
+    // Н40: чекпоинты есть у всех арен (у трасс — track.checkpoints, у зон —
+    // judge.checkpoints), поэтому пункты управления показываем везде
+    const hasCps = !!cps;
+    el.rcpsRow.style.display = hasCps ? '' : 'none';
+    if (hasCps) el.rcps.checked = R.requireCheckpoints !== false;
+    // Н19-5: отдельный финиш — только у трасс; у арен с выходом старт
+    // двигается прямо на поле (маркер-ручка)
+    el.rcpadd.style.display = hasCps ? '' : 'none';
+    el.rcpdel.style.display = hasCps ? '' : 'none';
     el.rfin.style.display = isLine ? '' : 'none';
     setCpAdd(false);
     updFinBtn();
@@ -2895,7 +2915,7 @@ export function createArenaEditor({ app }) {
   // Н19-5: режим «клик по полю ставит чекпоинт»
   let cpAddMode = false;
   function setCpAdd(on) {
-    cpAddMode = !!on && !!(app.arena && app.arena.judge && app.arena.judge.track);
+    cpAddMode = !!on && !!(app.arena && app.arena.judge && routeCheckpoints(app.arena));
     el.rcpadd.classList.toggle('active', cpAddMode);
     el.rcpadd.innerHTML = bi('plus') + (cpAddMode ? ' Чекпоинт: клик по полю' : ' Чекпоинт');
   }
@@ -2923,7 +2943,10 @@ export function createArenaEditor({ app }) {
     if (!a || !a.judge || !sel) return null;
     if (sel.kind === 'start') return a.startPose;
     if (sel.kind === 'finish') return a.judge.track && a.judge.track.finish;
-    if (sel.kind === 'cp') return a.judge.track && a.judge.track.checkpoints[sel.i];
+    if (sel.kind === 'cp') {
+      const cps = routeCheckpoints(a);
+      return cps && cps[sel.i] ? cps[sel.i] : null;
+    }
     if (sel.kind === 'exit') return a.judge.exit;
     return null;
   }
@@ -2950,7 +2973,7 @@ export function createArenaEditor({ app }) {
     const a = app.arena;
     const titles = {
       start: 'Старт', finish: 'Финиш', exit: 'Выход',
-      cp: `Чекпоинт ${sel.i + 1}${a && a.judge && a.judge.track ? ' из ' + a.judge.track.checkpoints.length : ''}`,
+      cp: `Чекпоинт ${sel.i + 1}${a && a.judge ? ' из ' + (routeCheckpoints(a) || []).length : ''}`,
     };
     el.rwTitle.textContent = titles[sel.kind] || 'Маркер';
     el.rwRotRow.style.display = sel.kind === 'start' ? '' : 'none';
@@ -3014,9 +3037,9 @@ export function createArenaEditor({ app }) {
   el.rcpdel.addEventListener('click', () => {
     const a = app.arena;
     setSelect(-1);
-    if (!a || !a.judge || !a.judge.track) return;
-    if (!a.judge.track.checkpoints.length) { status2('чекпоинтов нет — нечего убирать'); return; }
-    a.judge.track.checkpoints.pop();
+    const cps = routeCheckpoints(a);
+    if (!cps || !cps.length) { status2('чекпоинтов нет — нечего убирать'); return; }
+    cps.pop();
     persistRoute();
     a._composite();
     syncRouteFields();
@@ -3047,6 +3070,7 @@ export function createArenaEditor({ app }) {
     if (!a || !a.resetRoute) return;
     a.resetRoute();
     clearRoute(a.name);
+    if (typeof app.updateRouteArrows === 'function') app.updateRouteArrows();
     syncRulesUI();
     status2('маршрут сброшен к стандартному');
   });
@@ -3060,9 +3084,11 @@ export function createArenaEditor({ app }) {
       a.judge.rules.timeLimit = t;
       a.judge.rules.maxOffs = mx;
       a.judge.rules.requireCheckpoints = el.rcps.checked;
-    } else {
+    } else if (a.judge.exit) {
       a.judge.rules.timeLimit = t;
       a.judge.rules.maxHits = mx;
+      // Н40: на лабиринте/кеглях чекпоинты обязательны, если галка стоит
+      a.judge.rules.requireCheckpoints = el.rcps.checked;
     }
     persistRoute();
     status2('правила сохранены');
@@ -3582,18 +3608,19 @@ export function createArenaEditor({ app }) {
       routePress = routeDrag ? { x: e.clientX, y: e.clientY, moved: false } : null;
       if (routeDrag) {
         try { canvasEl().setPointerCapture(e.pointerId); } catch { /* синтетика */ }
-      } else if (cpAddMode && app.arena.judge && app.arena.judge.track) {
+      } else if (cpAddMode && app.arena.judge) {
         // Н19-5: клик по свободному месту ставит новый чекпоинт
-        const t = app.arena.judge.track;
+        const cps = routeCheckpoints(app.arena);
+        if (!cps) return;
         const x = Math.max(-app.arena.sizeW / 2 + 0.1, Math.min(app.arena.sizeW / 2 - 0.1, p.x));
         const z = Math.max(-app.arena.sizeD / 2 + 0.1, Math.min(app.arena.sizeD / 2 - 0.1, p.z));
-        t.checkpoints.push({ x: +x.toFixed(3), z: +z.toFixed(3), r: 0.12 });
+        cps.push({ x: +x.toFixed(3), z: +z.toFixed(3), r: cpDefaultR(app.arena) });
         setCpAdd(false);
         persistRoute();
         app.arena._composite();
         syncRouteFields();
-        status2(`чекпоинт ${t.checkpoints.length} поставлен`);
-        openRouteWin({ kind: 'cp', i: t.checkpoints.length - 1 }); // Н31-1: сразу настроить радиус/позицию
+        status2(`чекпоинт ${cps.length} поставлен`);
+        openRouteWin({ kind: 'cp', i: cps.length - 1 }); // Н31-1: сразу настроить радиус/позицию
       } else if (routeSel) {
         closeRouteWin(); // Н32-2: клик мимо маркера убирает окно настроек (как у объектов)
       }

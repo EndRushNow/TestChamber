@@ -4,7 +4,7 @@ import * as CANNON from 'cannon-es';
 import * as THREE from 'three';
 import { SceneRig } from './world/scene.js';
 import { SandboxArena, LineArena, MazeArena, EightArena, KegelArena } from './world/arenas.js';
-import { Robot, DEFAULT_MOUNTS } from './robot/robot.js';
+import { Robot, DEFAULT_MOUNTS, normalizeMounts } from './robot/robot.js';
 import { SensorSuite } from './robot/sensors.js';
 import { tokenize } from './arduino/lexer.js';
 import { parse } from './arduino/parser.js';
@@ -1357,7 +1357,6 @@ function loadMounts() {
       }
       // миграция v3: 3D-детали редактора модели (оставляем только валидные)
       if (!Array.isArray(m.parts)) m.parts = [];
-      m.parts = m.parts.filter((p) => p && (p.shape === 'box' || p.shape === 'cyl'));
       // миграция v4: корпус/колёса (появились позже — старые конфиги их не знают)
       if (!m.chassis || typeof m.chassis !== 'object') {
         m.chassis = JSON.parse(JSON.stringify(DEFAULT_MOUNTS.chassis));
@@ -1365,7 +1364,9 @@ function loadMounts() {
       if (!m.wheels || typeof m.wheels !== 'object') {
         m.wheels = JSON.parse(JSON.stringify(DEFAULT_MOUNTS.wheels));
       }
-      return m;
+      // v5: корпус — обычная первая деталь parts[0] с флагом isChassis.
+      // normalizeMounts дописывает/переставляет её и чистит формы деталей.
+      return normalizeMounts(m);
     }
   } catch { /* пусто */ }
   return null; // Robot применит DEFAULT_MOUNTS
