@@ -22,6 +22,7 @@ import { installSettings } from './ui/settings.js';
 import { installAccount } from './ui/account.js';
 import { makeDropdown } from './ui/dropdown.js';
 import { createWindowLayout } from './ui/windowLayout.js';
+import { t } from './ui/i18n.js';
 
 const PHYS_H = 1 / 120;      // фиксированный шаг физики
 const MAX_SUBSTEPS = 12;
@@ -553,24 +554,29 @@ function startSketch() {
   app.runtime = rt;
   app.running = true;
   app.paused = false;
-  applyPauseUI();
-  $('btn-pause').disabled = false;
+  applyRunUI();
   hideBanner();
   if (app.arena.judge) app.arena.judge.start();
   $('btn-stop').disabled = false;
-  $('btn-start').disabled = true;
   status('скетч выполняется…');
   appendSerial('── ▶ Старт ──\n', 'sys');
   rt.start();
 }
 
-// ПН10-5: пауза видна на самой кнопке — оранжевая подсветка .active и иконка
-// «плей» (нажатие возобновит выполнение), иначе кнопка выглядит неизменной.
-function applyPauseUI() {
-  const b = $('btn-pause');
-  b.classList.toggle('active', app.paused);
+// Одна кнопка «Запуск/Пауза»: пока скетч выполняется, она показывает
+// #i-pause (следующее действие — пауза); на паузе/останове — #i-play
+// (запуск или продолжение). Иконка, подсказка и aria-label меняются вместе.
+function applyRunUI() {
+  const b = $('btn-run');
+  if (!b) return;
+  const pause = app.running && !app.paused;
   const use = b.querySelector('use');
-  if (use) use.setAttribute('href', app.paused ? '#i-play' : '#i-pause');
+  if (use) use.setAttribute('href', pause ? '#i-pause' : '#i-play');
+  b.dataset.i18nTt = pause ? 'tt.pause' : 'tt.start';
+  const label = t(b.dataset.i18nTt);
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.classList.toggle('active', app.running && app.paused);
 }
 
 function teardownSketch() {
@@ -582,11 +588,9 @@ function teardownSketch() {
   app.board.reset();
   app.running = false;
   app.paused = false;
-  applyPauseUI();
-  $('btn-pause').disabled = true;
+  applyRunUI(); // Стоп/Сброс/ошибка — кнопка снова «Запуск»
   if (app.arena.judge) app.arena.judge.stop();
   $('btn-stop').disabled = true;
-  $('btn-start').disabled = false;
 }
 
 function stopSketch() {
@@ -1137,9 +1141,8 @@ function boot() {
       wasEditing = editing;
     }
     app.editing = editing;
-    $('btn-start').disabled = editing || app.running;
+    $('btn-run').disabled = editing;
     $('btn-reset').disabled = editing;
-    $('btn-pause').disabled = editing || !app.running;
     $('arena-select').disabled = editing;
   };
 
@@ -1195,6 +1198,7 @@ function boot() {
   // старте робот успевал провалиться сквозь поле до загрузки пропсов).
   resetRobot();
   installHelp();
+  applyRunUI(); // стартовая подсказка/aria-label — с учётом выбранного языка
 
   // ── Горячие клавиши редакторов (просьба 13): G — режим, Q/E — поворот,
   // Del — удалить, Ctrl+S — сохранить, Esc — снять выбор/закрыть меню ──
@@ -1261,7 +1265,12 @@ function boot() {
   makeDropdown($('arena-select'));
   makeDropdown($('speed-select'));
   makeDropdown($('robot-select')); // тот же вид, что у остальных списков тулбара
-  $('btn-start').addEventListener('click', startSketch);
+  $('btn-run').addEventListener('click', () => {
+    if (!app.running) { startSketch(); return; } // «Запуск» — запуск скетча
+    app.paused = !app.paused;                    // «Пауза» ↔ «Продолжить»
+    applyRunUI();
+    status(app.paused ? 'пауза' : 'скетч выполняется…');
+  });
   $('btn-stop').addEventListener('click', stopSketch);
   $('btn-reset').addEventListener('click', () => {
     stopSketch();
@@ -1293,14 +1302,6 @@ function boot() {
     app.editor.setValue(ex.code);
     try { localStorage.setItem(LS.sketch, ex.code); } catch { /* пусто */ }
     status('загружен пример: ' + ex.title);
-  });
-
-  // Пауза: заморозить шаг физики и часы платы; скетч подвиснет на ближайшем delay
-  $('btn-pause').addEventListener('click', () => {
-    if (!app.running) return;
-    app.paused = !app.paused;
-    applyPauseUI(); // ПН10-5: подсветка + иконка плей/пауза
-    status(app.paused ? 'пауза' : 'скетч выполняется…');
   });
 
   // Отладочный мост для проверки физики из консоли

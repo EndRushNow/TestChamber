@@ -1,6 +1,7 @@
 // Мини-«3D-картинки» для выбора деталей и препятствий: изометрические
 // SVG-иконки, чтобы выбор читался как в 3D-редакторе, а не списком слов.
-// Все функции возвращают строку <svg>…</svg> (viewBox 40×34).
+// Изометрические миниатюры возвращают <svg> с viewBox 40×34; контурные
+// иконки устройств (devIcon) берутся из спрайта index.html (viewBox 24×24).
 
 function shade(hex, f) {
   // '#rrggbb' → затемнение/осветление: f<1 темнее, f>1 светлее
@@ -63,36 +64,21 @@ export function isoWedge(color = '#7d8494') {
     <path d="M20 4 L34 11 L20 32 L6 25 Z" fill="none" stroke="rgba(0,0,0,.22)" stroke-width=".8"/>`);
 }
 
-// Плоские пиктограммы устройств (строка «добавить устройство» в редакторе робота)
+// Контурные иконки устройств в редакторе робота: берём символы из общего
+// SVG-спрайта index.html. Толщина штриха/цвет задаются самим символом,
+// цвет устройства задаём через currentColor на <svg>. Изометрические
+// миниатюры деталей (isoBox/isoCyl/…) остаются объёмными — это 3D-превью.
+const DEV_SYMBOL = {
+  line: 'i-eye',
+  sonar: 'i-sonar',
+  bumper: 'i-bumper',
+  servo: 'i-servo',
+  gyro: 'i-gyro',
+  color: 'i-color',
+  light: 'i-bulb',
+};
+
 export function devIcon(type, color) {
-  const s = (x, y, w, h, fill, rx = 1.5) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${fill}"/>`;
-  const c = (cx, cy, r, fill) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${fill}"/>`;
-  let inner = '';
-  if (type === 'line') {
-    inner = s(8, 8, 24, 10, '#1c2026') + c(13, 13, 2.2, color) + c(20, 13, 2.2, color) + c(27, 13, 2.2, color) + s(10, 20, 3, 7, '#8b96a5') + s(27, 20, 3, 7, '#8b96a5');
-  } else if (type === 'sonar') {
-    inner = s(6, 9, 28, 12, '#1d5e46') + c(14, 15, 3.4, '#20242c') + c(26, 15, 3.4, '#20242c') + s(10, 22, 3, 5, '#8b96a5') + s(27, 22, 3, 5, '#8b96a5');
-  } else if (type === 'bumper') {
-    inner = s(5, 12, 30, 7, color, 3) + s(8, 19, 4, 6, '#8b96a5') + s(28, 19, 4, 6, '#8b96a5');
-  } else if (type === 'servo') {
-    inner = s(10, 7, 20, 16, '#1a3a6b') + s(7, 5, 26, 4, '#16305a') + c(20, 5, 3.4, '#f2f4f8') + s(18, 2, 4, 4, '#f2f4f8');
-  } else if (type === 'color') {
-    // Датчик цвета: тёмная плата + три светофильтра R/G/B
-    inner = s(7, 9, 26, 11, '#20242c')
-      + c(13, 14.5, 2.6, '#e5484d') + c(20, 14.5, 2.6, '#51cf66') + c(27, 14.5, 2.6, '#4dabf7')
-      + s(10, 22, 3, 5, '#8b96a5') + s(27, 22, 3, 5, '#8b96a5');
-  } else if (type === 'light') {
-    // Датчик света: плата + купол-фотодиод и лучи окружающего света
-    inner = s(7, 13, 26, 8, '#243a2a')
-      + c(20, 13, 4, color)
-      + `<g stroke="${color}" stroke-width="1.6" stroke-linecap="round">
-           <line x1="20" y1="3" x2="20" y2="6"/>
-           <line x1="11" y1="6" x2="13" y2="8.5"/>
-           <line x1="29" y1="6" x2="27" y2="8.5"/>
-         </g>`
-      + s(10, 22, 3, 5, '#8b96a5') + s(27, 22, 3, 5, '#8b96a5');
-  } else { // gyro
-    inner = `<rect x="8" y="8" width="24" height="18" rx="3" fill="#2b5cad"/><circle cx="20" cy="17" r="5" fill="none" stroke="#cfe0ff" stroke-width="2"/><circle cx="20" cy="17" r="1.6" fill="#cfe0ff"/>`;
-  }
-  return svgWrap(inner);
+  const id = DEV_SYMBOL[type] || 'i-box';
+  return `<svg viewBox="0 0 24 24" style="color:${color}" aria-hidden="true"><use href="#${id}"/></svg>`;
 }

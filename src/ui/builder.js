@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { DEFAULT_MOUNTS, defaultPartMass, chassisCfg, normalizeMounts } from '../robot/robot.js';
 import { TransformGizmo } from './gizmo.js';
 import { hideAnimated, showAnimated } from './anim.js';
-import { isoBox, isoCyl, devIcon } from './icons.js';
+import { isoBox, isoCyl, isoCone, isoBall, isoWedge, devIcon } from './icons.js';
 import { brushFromHit, remapBoxAtlasUV, FACE_CELL } from '../world/arenas.js';
 import { startGhostDrag, ghostAteClick } from './ghost.js';
 
