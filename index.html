@@ -121,7 +121,7 @@
       color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
   }
   button:hover, select:hover { border-color: var(--accent); background: var(--accent-soft); }
-  button:active, select:active { transform: translateY(1px) scale(.98); transition-duration: 80ms; }
+  button:active, select:active { transform: translateY(1px) scale(.98); transition-duration: var(--dur-fast); }
   button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   button.primary {
     background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 700;
@@ -220,7 +220,7 @@
     padding: 5px; z-index: 80; box-shadow: var(--shadow);
     display: none; animation: ddIn var(--dur-fast) var(--ease);
   }
-  .dd-menu.closing { animation: ddOut var(--dur-fast) ease-in forwards; }
+  .dd-menu.closing { animation: ddOut var(--dur-fast) var(--ease) forwards; }
   @keyframes ddIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
   @keyframes ddOut { to { opacity: 0; transform: translateY(-4px) scale(.98); } }
   .dd-opt {
@@ -320,7 +320,7 @@
     animation: popIn var(--dur) var(--ease);
   }
   .editor-float #libs-pop { position: absolute; }
-  #libs-pop.closing { animation: popOut var(--dur-fast) ease-in forwards; }
+  #libs-pop.closing { animation: popOut var(--dur-fast) var(--ease) forwards; }
   #libs-pop h5 { margin: 0 0 8px; font-size: 13px; }
   #libs-pop .lib-row { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; margin: 8px 0; cursor: pointer; }
   #libs-pop .lib-row input { grid-row: span 2; width: 16px; height: 16px; }
@@ -350,7 +350,7 @@
     padding: 8px 11px; box-shadow: var(--shadow); pointer-events: auto; z-index: 80;
     animation: popIn var(--dur-fast) var(--ease);
   }
-  #tele-chpop.closing { animation: popOut .14s ease-in forwards; }
+  #tele-chpop.closing { animation: popOut var(--dur-fast) var(--ease) forwards; }
   #tele-chpop h6 {
     margin: 0 0 6px; font-size: 10px; text-transform: uppercase; letter-spacing: .6px;
     color: var(--muted); font-family: var(--mono); font-weight: 700;
@@ -416,11 +416,11 @@
   }
   .pop::-webkit-scrollbar-track, .eedit::-webkit-scrollbar-track,
   #arena-panel:not(.win)::-webkit-scrollbar-track, #builder-panel:not(.win)::-webkit-scrollbar-track { background: var(--bg3); }
-  .pop.closing, .eedit.closing { animation: popOut var(--dur-fast) ease-in forwards; }
+  .pop.closing, .eedit.closing { animation: popOut var(--dur-fast) var(--ease) forwards; }
   /* Судейство, телеметрия и панели редакторов: появление и уход */
   #judge, #telemetry, #arena-panel:not(.win), #builder-panel:not(.win) { animation: panelIn var(--dur) var(--ease); }
   #judge.closing, #telemetry.closing,
-  #arena-panel:not(.win).closing, #builder-panel:not(.win).closing { animation: panelOut var(--dur-fast) ease-in forwards; }
+  #arena-panel:not(.win).closing, #builder-panel:not(.win).closing { animation: panelOut var(--dur-fast) var(--ease) forwards; }
   .pop h5, .eedit h5 { margin: 0 0 6px; font-size: 13px; }
   /* Кнопка ✕ в углу поповера/окна редактирования (просьба 6) */
   .pop-x {
@@ -812,7 +812,7 @@
   }
   button.primary:active { transform: translateY(0) scale(.97); }
   button.active { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
-  input[type=checkbox]:checked::after { animation: checkPop .2s cubic-bezier(.34, 1.56, .64, 1); }
+  input[type=checkbox]:checked::after { animation: checkPop var(--dur) var(--ease); }
   input[type=range] { accent-color: var(--accent); }
 
   /* ── Верхняя панель: сплошная тёмная плашка без узоров и свечений ── */
@@ -842,7 +842,7 @@
   .CodeMirror .cm-active-line { background: rgba(30, 215, 96, .09); }
   [data-theme="light"] .CodeMirror .cm-active-line { background: rgba(29, 185, 84, .1); }
   #viewport-pane { background: var(--viewport-bg); }
-  #viewport-pane canvas { animation: canvasIn .7s ease-out both; }
+  #viewport-pane canvas { animation: canvasIn var(--dur-slow) var(--ease) both; }
 
   /* ── Единый стиль всех окон/панелей/поповеров: сплошные тёмные фоны ── */
   .pop, .eedit, #arena-panel, #builder-panel, #judge, #telemetry,
@@ -946,7 +946,7 @@
     transition: box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease);
   }
   .win.open { display: flex; }
-  .win.closing { animation: winOut var(--dur) ease-in forwards; }
+  .win.closing { animation: winOut var(--dur) var(--ease) forwards; }
 
   .win-header {
     display: flex; align-items: center; justify-content: space-between;
@@ -1043,10 +1043,10 @@
   /* ── Window Animations ── */
   /* Animations are applied via JS to avoid conflicts with positioning */
   .win.closing {
-    animation: winOut var(--dur) ease-in forwards;
+    animation: winOut var(--dur) var(--ease) forwards;
   }
   .win.minimizing {
-    animation: winMinimize var(--dur-fast) ease-in forwards;
+    animation: winMinimize var(--dur-fast) var(--ease) forwards;
   }
   .win.maximizing {
     animation: winMaximize var(--dur) var(--ease) forwards;
@@ -1181,20 +1181,20 @@
      ОБНОВЛЁННЫЕ СТИЛИ ДЛЯ ПАНЕЛЕЙ (arena-panel, builder-panel) — теперь тоже .win
      ═══════════════════════════════════════════════════════════════ */
   .pop, .eedit, #libs-pop, #tele-chpop { animation: popIn var(--dur) var(--ease); }
-  .pop.closing, .eedit.closing, #libs-pop.closing, #tele-chpop.closing { animation: popOut var(--dur) ease-in forwards; }
+  .pop.closing, .eedit.closing, #libs-pop.closing, #tele-chpop.closing { animation: popOut var(--dur) var(--ease) forwards; }
   #judge, #telemetry, #arena-panel, #builder-panel { animation: panelIn var(--dur) var(--ease) backwards; }
   #judge { animation-delay: .07s; }
   #telemetry { animation-delay: .16s; }
-  #judge.closing, #telemetry.closing, #arena-panel.closing, #builder-panel.closing { animation: panelOut var(--dur) ease-in forwards; }
+  #judge.closing, #telemetry.closing, #arena-panel.closing, #builder-panel.closing { animation: panelOut var(--dur) var(--ease) forwards; }
   .atab > .atab-body { animation: atabIn var(--dur) var(--ease); }
   .ac-form { animation: tabIn var(--dur) var(--ease); }
   #editor-pane { animation: codeIn var(--dur-slow) var(--ease); }
   #banner.show { animation: bannerIn var(--dur-slow) var(--ease) both; }
-  #banner.closing { animation: bannerOut var(--dur) ease-in forwards; }
+  #banner.closing { animation: bannerOut var(--dur) var(--ease) forwards; }
   .cc-pop { animation: ccIn var(--dur) var(--ease); }
-  .cc-pop.closing { animation: ccOut var(--dur-fast) ease-in forwards; }
+  .cc-pop.closing { animation: ccOut var(--dur-fast) var(--ease) forwards; }
   .drag-ghost { animation: ghostIn var(--dur) var(--ease); }
-  .drag-ghost.closing { animation: ghostOut var(--dur-fast) ease-in forwards; }
+  .drag-ghost.closing { animation: ghostOut var(--dur-fast) var(--ease) forwards; }
   .pop > *, .eedit > * { animation: fadeUp var(--dur) var(--ease) backwards; }
   .pop > *:nth-child(2), .eedit > *:nth-child(2) { animation-delay: .04s; }
   .pop > *:nth-child(3), .eedit > *:nth-child(3) { animation-delay: .08s; }
@@ -1246,8 +1246,8 @@
     .win-judge{width:150px;padding:8px 10px}
     .win-telemetry{width:150px;padding:8px 10px}
     .win-telemetry canvas{display:none}.win-telemetry .legend{max-height:62px;overflow:hidden}
-    .win-arena,.win-builder,.pop,.eedit{left:6px;right:6px;top:auto;bottom:6px;width:auto;max-width:none;max-height:62%;border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.48);animation:sheetIn .3s cubic-bezier(.22, 1, .36, 1)}
-    .win-arena.closing,.win-builder.closing,.pop.closing,.eedit.closing{animation:sheetOut .26s ease-in forwards}
+    .win-arena,.win-builder,.pop,.eedit{left:6px;right:6px;top:auto;bottom:6px;width:auto;max-width:none;max-height:62%;border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.48);animation:sheetIn var(--dur) var(--ease)}
+    .win-arena.closing,.win-builder.closing,.pop.closing,.eedit.closing{animation:sheetOut var(--dur) var(--ease) forwards}
     .win-editor { top: 60px; right: 6px; width: calc(100% - 12px); max-width: none; height: 70vh; max-height: 70vh; border-radius: 14px; }
     .win-editor-header { border-radius: 14px 14px 0 0; }
     .win-editor-resize { border-radius: 0 0 14px 0; }
@@ -1407,8 +1407,8 @@
   #topbar::after { opacity: .45; }
   button, select {
     height: 32px; font-size: 13px; padding: 5px 11px;
-    transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease,
-      color var(--dur-fast) ease, box-shadow var(--dur-fast) ease, transform var(--dur-fast) ease;
+    transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
   }
   button.ibtn { width: 32px; }
   button.ibtn svg { width: 18px; height: 18px; }
@@ -1453,15 +1453,15 @@
     transition:
       left var(--dur) var(--ease), top var(--dur) var(--ease),
       width var(--dur) var(--ease), height var(--dur) var(--ease),
-      box-shadow var(--dur) ease, border-color var(--dur) ease, opacity var(--dur) ease;
+      box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease), opacity var(--dur) var(--ease);
   }
   .win.dragging, .win.resizing { transition: none !important; }
   .win.open { display: flex; }
   .win.layout-hidden { display: none !important; }
   .win.opening { animation: winIn var(--dur) var(--ease) both; }
-  .win.closing { animation: winOut var(--dur-fast) ease-in forwards; pointer-events: none; }
-  .win.minimizing { animation: winMinimize var(--dur-fast) ease-in both; }
-  .win.maximizing { animation: winPop var(--dur) var(--ease) both; }
+  .win.closing { animation: winOut var(--dur) var(--ease) forwards; pointer-events: none; }
+  .win.minimizing { animation: winMinimize var(--dur-fast) var(--ease) both; }
+  .win.maximizing { animation: winMaximize var(--dur) var(--ease) both; }
   #judge, #telemetry, #arena-panel, #builder-panel { animation: none; }
   .win-header { cursor: grab; padding: 11px 14px; }
   .win.pinned .win-header { cursor: default; }
@@ -1498,7 +1498,7 @@
     display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 10px;
     border-radius: 10px; font-size: 12.5px; font-weight: 600; color: var(--muted);
     background: var(--bg3); border: 1px solid var(--line); white-space: nowrap;
-    transition: all var(--dur-fast) ease;
+    transition: all var(--dur-fast) var(--ease);
   }
   .ap-tab svg { width: 16px; height: 16px; flex: none; }
   .ap-tab:hover { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
@@ -1514,7 +1514,7 @@
     background: transparent; box-shadow: none; animation: tabPaneIn var(--dur) var(--ease) both;
     font-size: 14px; overflow: visible;
   }
-  #ap-tabs-body > .pop.closing, #ap-tabs-body > .eedit.closing { animation: popOut var(--dur-fast) ease-in forwards; }
+  #ap-tabs-body > .pop.closing, #ap-tabs-body > .eedit.closing { animation: popOut var(--dur-fast) var(--ease) forwards; }
   #ap-tabs-body > .pop > .pop-x { display: none; }
   #ap-tabs-body > .eedit {
     position: relative !important; margin-top: 10px; padding: 14px 2px 4px;
@@ -1556,7 +1556,7 @@
 
   /* Универсальные плавные переходы для вкладок, списков и подпанелей */
   .help-tabs { gap: 6px; }
-  .help-tab { height: 34px; font-size: 13px; padding: 6px 14px; border-radius: 9px 9px 0 0; transition: all var(--dur-fast) ease; }
+  .help-tab { height: 34px; font-size: 13px; padding: 6px 14px; border-radius: 9px 9px 0 0; transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
   .help-panel h4 { font-size: 14px; }
   .help-panel p, .help-panel ul { font-size: 13px; }
   .settings-row > label { font-size: 13px; }
