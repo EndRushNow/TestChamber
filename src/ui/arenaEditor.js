@@ -287,10 +287,6 @@ export function createArenaEditor({ app }) {
       ${Object.entries(PROP_TYPES).map(([k, t]) =>
         `<button class="chip type-chip" data-t="${k}" title="${t.label}"><span class="chip-thumb"></span><span>${t.label}</span></button>`).join('')}
     </div>
-    <div class="ap-sec" style="margin-top:8px">Источник света</div>
-    <div class="chip-grid" style="grid-template-columns:1fr">
-      <button class="chip type-chip" data-t="lamp" title="Лампа: клик — штамп (много штук), перетаскивание — поставить одну"><span class="chip-thumb"></span><span>Лампа</span></button>
-    </div>
   `;
   tabsBody.appendChild(addPop);
   makePropThumbnails(addPop);

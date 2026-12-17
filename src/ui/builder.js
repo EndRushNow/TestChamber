@@ -100,7 +100,7 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     <label class="ap-lbl"><input type="checkbox" id="bp-fill"> заливать фигуры (иначе контур)</label>
     <div class="ap-row">
       <button id="bp-img" title="Выбрать картинку и кликнуть по грани, чтобы её штамповать"><svg><use href="#i-image"/></svg> Картинка</button>
-      <input type="file" id="bp-file" accept="image/*" style="display:none">
+      <input type="file" id="bp-imgfile" accept="image/*" style="display:none">
     </div>
     <div class="ap-hint">Кисть/ластик — мазок по грани. Фигуры и заливка — клик по началу, ведите, отпустите. Картинка — клик по грани.</div>
   `;
@@ -113,10 +113,10 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
   savePop.innerHTML = `
     <div class="ap-sec">Конфигурация</div>
     <div class="ap-row">
-      <button id="bp-save" class="primary" title="Скачать JSON: корпус, колёса, датчики, пины, детали"><svg><use href="#i-save"/></svg> Сохранить в файл</button>
+      <button id="bp-savefile" class="primary" title="Скачать JSON: корпус, колёса, датчики, пины, детали"><svg><use href="#i-save"/></svg> Сохранить в файл</button>
       <button id="bp-load" title="Загрузить конфигурацию робота из JSON-файла"><svg><use href="#i-upload"/></svg> Загрузить</button>
     </div>
-    <input type="file" id="bp-file" accept=".json,application/json" style="display:none">
+    <input type="file" id="bp-loadfile" accept=".json,application/json" style="display:none">
     <div class="ap-row"><button id="bp-reset" title="Вернуть робота к конфигурации по умолчанию"><svg><use href="#i-reset"/></svg> Сбросить всё</button></div>
   `;
   pane.appendChild(savePop);
@@ -138,8 +138,8 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     add: $b(content, 'bp-add'), paint: $b(content, 'bp-paint'), save: $b(content, 'bp-save'),
     status,
     color: $b(paintPop, 'bp-color'), brushsize: $b(paintPop, 'bp-brushsize'), bsizeV: $b(paintPop, 'bp-bsize-v'),
-    tool: $b(paintPop, 'bp-tool'), fill: $b(paintPop, 'bp-fill'), imgBtn: $b(paintPop, 'bp-img'), file: $b(paintPop, 'bp-file'),
-    saveF: $b(savePop, 'bp-save'), load: $b(savePop, 'bp-load'), file: $b(savePop, 'bp-file'), reset: $b(savePop, 'bp-reset'),
+    tool: $b(paintPop, 'bp-tool'), fill: $b(paintPop, 'bp-fill'), imgBtn: $b(paintPop, 'bp-img'), imgFile: $b(paintPop, 'bp-imgfile'),
+    saveF: $b(savePop, 'bp-savefile'), load: $b(savePop, 'bp-load'), loadFile: $b(savePop, 'bp-loadfile'), reset: $b(savePop, 'bp-reset'),
     beTitle: $b(editWin, 'be-title'), beBody: $b(editWin, 'be-body'), beDel: $b(editWin, 'be-del'),
   };
 
@@ -1067,10 +1067,10 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
   el.tool.addEventListener('change', () => {
     paintTool = el.tool.value;
     cancelShape();
-    if (paintTool === 'image') el.file.click(); // выбрать картинку — сразу
+    if (paintTool === 'image') el.imgFile.click(); // выбрать картинку — сразу
   });
-  el.imgBtn.addEventListener('click', () => el.file.click());
-  el.file.addEventListener('change', (e) => {
+  el.imgBtn.addEventListener('click', () => el.imgFile.click());
+  el.imgFile.addEventListener('change', (e) => {
     const f = e.target.files[0];
     e.target.value = '';
     if (!f) return;
@@ -1199,10 +1199,10 @@ export function createBuilder({ app, robot, sensors, onMountsChange }) {
     URL.revokeObjectURL(a.href);
     status2('конфигурация сохранена в robot-config.json');
   });
-  el.load.addEventListener('click', () => el.file.click());
-  el.file.addEventListener('change', () => {
-    const f = el.file.files[0];
-    el.file.value = '';
+  el.load.addEventListener('click', () => el.loadFile.click());
+  el.loadFile.addEventListener('change', () => {
+    const f = el.loadFile.files[0];
+    el.loadFile.value = '';
     if (!f) return;
     const rd = new FileReader();
     rd.onload = () => {

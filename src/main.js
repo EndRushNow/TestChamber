@@ -1091,8 +1091,7 @@ function boot() {
   });
   windows.simulation = simulationWin;
 
-  // ── Аккаунт: окно входа/профиля фиксированного размера, которое не
-  // перекрывает другие окна (при перетаскивании прижимается к свободному месту) ──
+  // ── Аккаунт: окно входа/профиля ──
   const accountWin = new Win('account-overlay', {
     storageKey: 'roboarena3d.win.account',
     defaultPos: { x: Math.max(24, Math.round((window.innerWidth - 900) / 2)), y: 100 },
@@ -1100,12 +1099,11 @@ function boot() {
     minSize: { w: 640, h: 520 },
     maxSize: { w: 900, h: 700 },
     resizable: false,
-    avoidOverlap: true,
+    avoidOverlap: false,
   });
   windows.account = accountWin;
 
-  // Свободная раскладка: окна перетаскиваются/изменяют размер, окно аккаунта
-  // не допускает перекрытий с другими окнами.
+  // Свободная раскладка: окна перетаскиваются/изменяют размер.
   const layout = createWindowLayout({
     gap: 10,
     topIs: () => { const tb = $('topbar'); return tb ? tb.getBoundingClientRect().bottom : 0; },

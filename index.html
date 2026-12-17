@@ -451,7 +451,13 @@
   .pop .ap-lbl input[type=range], .eedit .ap-lbl input[type=range] { flex: 1; min-width: 60px; }
   .pop .ap-lbl input[type=color], .eedit .ap-lbl input[type=color] { width: 30px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
   .pop .ap-row, .eedit .ap-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
-  .pop .ap-row button, .eedit .ap-row button { font-size: 12px; padding: 3px 9px; height: 28px; }
+  .pop .ap-row button, .eedit .ap-row button { font-size: 12px; padding: 3px 9px; height: 28px; display: inline-flex; align-items: center; gap: 6px; }
+  /* SVG-иконки внутри кнопок поповеров/окон редактирования — фиксированный размер,
+     иначе inline <svg> без width/height рендерится гигантским. */
+  .pop button:not(.add-card):not(.chip):not(.pop-x) svg,
+  .eedit button:not(.pop-x) svg {
+    width: 18px; height: 18px; flex: 0 0 18px; display: inline-block; vertical-align: middle;
+  }
   /* Н12-5: ряд-«стопка» (кнопки очистки в окне «Поле»): каждая кнопка —
      своя строка во всю ширину поповера. Размер не зависит от надписи,
      поэтому «Точно?» и возврат текста не двигают соседей (раньше подписи
@@ -651,9 +657,22 @@
   .hint { color: var(--muted); font-size: 12px; }
 
   /* ════════════════════════════════════════════════════════════════════
-     Аккаунт: окно входа / регистрации / профиля (фиксированного размера,
-     не перекрывает другие окна — раскладка прижимает его в свободное место)
+     Аккаунт: окно входа / регистрации / профиля (фиксированного размера)
      ════════════════════════════════════════════════════════════════════ */
+  /* Иконки в окне аккаунта: inline <svg> без размера растягиваются на весь
+     фон/кнопку и перехватывают клики. Фиксируем размер и делаем «прозрачными»
+     для мыши — клик всегда доходит до кнопки/ссылки. */
+  #account-overlay svg {
+    width: 18px; height: 18px; flex: 0 0 18px; flex-shrink: 0;
+    display: inline-block; vertical-align: middle; pointer-events: none;
+  }
+  #account-overlay .ac-brand-logo svg { width: 24px; height: 24px; flex-basis: 24px; }
+  #account-overlay .win-controls .ibtn,
+  #account-overlay .ac-tabs button,
+  #account-overlay .ac-role-pick button,
+  #account-overlay .ac-submit,
+  #account-overlay .ac-link { position: relative; z-index: 1; cursor: pointer; }
+
   .ac-grid {
     display: grid; grid-template-columns: 308px 1fr; grid-template-rows: minmax(0, 1fr);
     flex: 1 1 auto; min-height: 0;
@@ -665,7 +684,7 @@
   }
   .ac-brand::before {
     content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
-    background: var(--accent); pointer-events: none;
+    background: var(--accent); pointer-events: none; z-index: 0;
   }
   .ac-brand-logo {
     width: 74px; height: 74px; border-radius: 50%; display: grid; place-items: center;
@@ -683,7 +702,7 @@
   .ac-brand-points li { display: flex; gap: 10px; font-size: 12.5px; line-height: 1.4; color: rgba(238, 247, 234, .92); }
   .ac-brand-points li::before {
     content: ""; width: 7px; height: 7px; border-radius: 50%; margin-top: 5px; flex: none;
-    background: #1ed760;
+    background: #1ed760; pointer-events: none;
   }
   .ac-brand-foot { margin-top: auto; font-size: 11.5px; color: rgba(238, 247, 234, .65); position: relative; }
 
@@ -713,7 +732,7 @@
     padding: 13px 6px; border-radius: 13px; background: var(--bg3); border: 1px solid var(--line);
     color: var(--muted); text-align: center;
   }
-  .ac-role-pick button svg { width: 23px; height: 23px; }
+  .ac-role-pick button svg { width: 18px; height: 18px; flex-shrink: 0; }
   .ac-role-pick button b { font-size: 12px; color: var(--text); font-weight: 600; }
   .ac-role-pick button small { font-size: 10px; line-height: 1.25; color: var(--muted); }
   .ac-role-pick button:hover { border-color: var(--accent); background: var(--bg4); }
@@ -1953,7 +1972,7 @@
   <div class="win-resize-sw"></div>
 </div>
 
-<!-- Окно аккаунта (вход / регистрация / профиль): не перекрывает другие окна -->
+<!-- Окно аккаунта (вход / регистрация / профиль) -->
 <div class="win win-account" id="account-overlay">
   <div class="win-header">
     <h4>Аккаунт</h4>
