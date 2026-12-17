@@ -4006,6 +4006,7 @@ class KegelJudge extends BaseJudge {
       this.progressText = `чекпоинты ${this.nextCp}/${cps.length} · финиш`;
       return;
     }
+    if (R.timeLimit > 0 && this.time >= R.timeLimit) {
       this.finish(`Время вышло (${R.timeLimit} с). Кеглей сбито: ${this.knocked}/${this.pins.length}, толчков: ${this.hits}`);
       return;
     }
