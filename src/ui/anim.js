@@ -15,7 +15,7 @@
 const reduced = () =>
   window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export function hideAnimated(el, ms = 280) {
+export function hideAnimated(el, ms = 220) {
   if (!el) return;
   if (reduced()) {
     el._hideSeq = (el._hideSeq || 0) + 1;

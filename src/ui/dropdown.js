@@ -67,7 +67,7 @@ export function makeDropdown(selectEl) {
   function close() {
     if (!open) return;
     open = false;
-    hideAnimated(menu, 220); // ddOut в CSS — 200ms, запас на animationend
+    hideAnimated(menu, 220); // ddOut в CSS — 220ms (var(--dur)), запас на animationend
     syncBtn();
   }
   menu._ddClose = close;

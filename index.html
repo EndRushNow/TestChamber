@@ -44,6 +44,9 @@
     --panel: #181818;
     --viewport-bg: #0a0a0a;
     --shadow: 0 18px 48px rgba(0, 0, 0, .55), 0 4px 16px rgba(0, 0, 0, .38);
+    --dur-fast: 140ms;
+    --dur: 220ms;
+    --ease: cubic-bezier(.22, 1, .36, 1);
   }
   [data-theme="light"] {
     color-scheme: light;
@@ -82,11 +85,11 @@
     -webkit-font-smoothing: antialiased;
   }
   /* Скроллбары в стиле интерфейса (везде, где есть прокрутка) */
-  * { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
-  *::-webkit-scrollbar { width: 8px; height: 8px; }
-  *::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 5px; }
+  * { scrollbar-width: auto; scrollbar-color: var(--line2) var(--bg3); }
+  *::-webkit-scrollbar { width: 14px; height: 14px; }
+  *::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 7px; border: 2px solid var(--bg3); }
   *::-webkit-scrollbar-thumb:hover { background: var(--accent); }
-  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-track { background: var(--bg3); }
 
   button, select, input[type=checkbox] { accent-color: var(--accent); }
   /* Н33-6: чекбоксы рисуем сами — нативный неотмеченный квадрат был белым
@@ -96,7 +99,7 @@
     width: 16px; height: 16px; flex: none; margin: 0;
     background: var(--bg3); border: 1px solid var(--line2); border-radius: 5px;
     cursor: pointer; display: inline-grid; place-items: center;
-    transition: background .14s, border-color .14s;
+    transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
   }
   input[type=checkbox]:hover { border-color: var(--accent); }
   input[type=checkbox]:checked { background: var(--accent); border-color: transparent; }
@@ -114,10 +117,11 @@
     background: var(--bg3); color: var(--text); border: 1px solid var(--line);
     border-radius: 6px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer;
     height: 28px;
-    transition: border-color .14s, background .14s, color .14s, box-shadow .14s, transform .1s;
+    transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
   }
   button:hover, select:hover { border-color: var(--accent); background: var(--accent-soft); }
-  button:active, select:active { transform: translateY(1px); }
+  button:active, select:active { transform: translateY(1px) scale(.98); transition-duration: 80ms; }
   button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   button.primary {
     background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 700;
@@ -207,22 +211,22 @@
   }
   .dd-btn[disabled] { opacity: .34; cursor: default; }
   .dd-btn[disabled]:hover { border-color: var(--line); background: var(--bg3); }
-  .dd-arrow { font-size: 10px; color: var(--muted); transition: transform .16s ease; }
+  .dd-arrow { font-size: 10px; color: var(--muted); transition: transform var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
   .dd-btn.open { border-color: var(--accent); }
   .dd-btn.open .dd-arrow { transform: rotate(180deg); }
   .dd-menu {
     position: absolute; top: calc(100% + 6px); left: 0; min-width: 100%; width: max-content;
     background: var(--panel); border: 1px solid var(--line2); border-radius: 12px;
     padding: 5px; z-index: 80; box-shadow: var(--shadow);
-    display: none; animation: ddIn .16s ease-out;
+    display: none; animation: ddIn var(--dur-fast) var(--ease);
   }
-  .dd-menu.closing { animation: ddOut .14s ease-in forwards; }
+  .dd-menu.closing { animation: ddOut var(--dur-fast) ease-in forwards; }
   @keyframes ddIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
   @keyframes ddOut { to { opacity: 0; transform: translateY(-4px) scale(.98); } }
   .dd-opt {
     display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px;
     padding: 7px 11px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer;
-    transition: background .1s;
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
   }
   .dd-opt:hover { background: var(--accent-soft); }
   .dd-opt.sel { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
@@ -313,10 +317,10 @@
     position: absolute; bottom: 100%; left: 0; margin-bottom: 8px; width: 252px; max-width: calc(100vw - 32px);
     background: var(--panel); border: 1px solid var(--line2); border-radius: 13px;
     padding: 12px 14px; font-size: 13px; z-index: 10; box-shadow: var(--shadow);
-    animation: popIn .34s cubic-bezier(.22, 1, .36, 1);
+    animation: popIn var(--dur) var(--ease);
   }
   .editor-float #libs-pop { position: absolute; }
-  #libs-pop.closing { animation: popOut .16s ease-in forwards; }
+  #libs-pop.closing { animation: popOut var(--dur-fast) ease-in forwards; }
   #libs-pop h5 { margin: 0 0 8px; font-size: 13px; }
   #libs-pop .lib-row { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; margin: 8px 0; cursor: pointer; }
   #libs-pop .lib-row input { grid-row: span 2; width: 16px; height: 16px; }
@@ -344,7 +348,7 @@
     max-height: calc(100vh - 16px); overflow: auto;
     background: var(--panel); border: 1px solid var(--line); border-radius: 11px;
     padding: 8px 11px; box-shadow: var(--shadow); pointer-events: auto; z-index: 80;
-    animation: popIn .16s ease-out;
+    animation: popIn var(--dur-fast) var(--ease);
   }
   #tele-chpop.closing { animation: popOut .14s ease-in forwards; }
   #tele-chpop h6 {
@@ -373,14 +377,15 @@
     height: auto; padding: 8px 2px 6px; border-radius: 10px;
     font: inherit; font-size: 11px; line-height: 1.2; color: var(--muted);
     background: var(--bg3); border: 1px solid var(--line); cursor: pointer;
-    transition: border-color .14s, background .14s, color .14s, transform .1s;
+    transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
   }
   .plate .ic { font-size: 16px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
   .plate .ic svg { width: 20px; height: 20px; display: block; }
   /* Inline-иконка внутри текстовой кнопки (тот же контурный стиль, что тулбар) */
   .bi { width: 15px; height: 15px; vertical-align: -3px; margin-right: 5px; flex: none; }
   .plate:hover { border-color: var(--accent); color: var(--text); background: var(--bg4); transform: translateY(-1px); }
-  .plate:active { transform: translateY(0); }
+  .plate:active { transform: translateY(0) scale(.98); }
   .plate.sel, .plate.active { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
 
   /* ── Меню-поповеры плашек и окно редактирования выбранного объекта ── */
@@ -389,29 +394,33 @@
     background: var(--panel); border: 1px solid var(--line2); border-radius: 13px;
     padding: 12px 14px; font-size: 13px; z-index: 7;
     box-shadow: var(--shadow);
-    animation: popIn .18s ease-out;
+    animation: popIn var(--dur) var(--ease);
   }
   .pop { right: 24px; }
   .eedit { right: 24px; max-height: calc(100% - 24px); overflow-y: auto; }
-  /* Одинаковая толщина поповеров и окна редактирования: тонкий
+  /* Одинаковая толщина поповеров и окна редактирования: заметный
      скроллбар + стабильный отступ под него — контент не «прыгает» по ширине */
   .pop, .eedit, #arena-panel:not(.win), #builder-panel:not(.win) {
-    scrollbar-width: thin; scrollbar-color: var(--line2) transparent;
+    scrollbar-width: auto; scrollbar-color: var(--line2) var(--bg3);
   }
   .eedit { scrollbar-gutter: stable; }
   .pop::-webkit-scrollbar, .eedit::-webkit-scrollbar,
-  #arena-panel:not(.win)::-webkit-scrollbar, #builder-panel:not(.win)::-webkit-scrollbar { width: 6px; }
+  #arena-panel:not(.win)::-webkit-scrollbar, #builder-panel:not(.win)::-webkit-scrollbar { width: 14px; height: 14px; }
   .pop::-webkit-scrollbar-thumb, .eedit::-webkit-scrollbar-thumb,
   #arena-panel:not(.win)::-webkit-scrollbar-thumb, #builder-panel:not(.win)::-webkit-scrollbar-thumb {
-    background: var(--line2); border-radius: 3px;
+    background: var(--line2); border-radius: 7px; border: 2px solid var(--bg3);
+  }
+  .pop::-webkit-scrollbar-thumb:hover, .eedit::-webkit-scrollbar-thumb:hover,
+  #arena-panel:not(.win)::-webkit-scrollbar-thumb:hover, #builder-panel:not(.win)::-webkit-scrollbar-thumb:hover {
+    background: var(--accent);
   }
   .pop::-webkit-scrollbar-track, .eedit::-webkit-scrollbar-track,
-  #arena-panel:not(.win)::-webkit-scrollbar-track, #builder-panel:not(.win)::-webkit-scrollbar-track { background: transparent; }
-  .pop.closing, .eedit.closing { animation: popOut .16s ease-in forwards; }
+  #arena-panel:not(.win)::-webkit-scrollbar-track, #builder-panel:not(.win)::-webkit-scrollbar-track { background: var(--bg3); }
+  .pop.closing, .eedit.closing { animation: popOut var(--dur-fast) ease-in forwards; }
   /* Судейство, телеметрия и панели редакторов: появление и уход */
-  #judge, #telemetry, #arena-panel:not(.win), #builder-panel:not(.win) { animation: panelIn .18s ease-out; }
+  #judge, #telemetry, #arena-panel:not(.win), #builder-panel:not(.win) { animation: panelIn var(--dur) var(--ease); }
   #judge.closing, #telemetry.closing,
-  #arena-panel:not(.win).closing, #builder-panel:not(.win).closing { animation: panelOut .16s ease-in forwards; }
+  #arena-panel:not(.win).closing, #builder-panel:not(.win).closing { animation: panelOut var(--dur-fast) ease-in forwards; }
   .pop h5, .eedit h5 { margin: 0 0 6px; font-size: 13px; }
   /* Кнопка ✕ в углу поповера/окна редактирования (просьба 6) */
   .pop-x {
@@ -541,7 +550,8 @@
     padding: 8px 4px 7px; height: 78px; min-height: 78px; border-radius: 9px;
     font: inherit; font-size: 10px; line-height: 1.15; color: var(--muted);
     background: var(--bg3); border: 1px solid var(--line); cursor: pointer;
-    text-align: center; transition: border-color .14s, background .14s, color .14s;
+    text-align: center; transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
     box-sizing: border-box;
   }
   .chip:hover { border-color: var(--accent); color: var(--text); background: var(--bg4); }
@@ -556,9 +566,9 @@
     background: none; border: none; padding: 8px 11px; cursor: pointer; text-align: left;
   }
   .atab > .atab-head:hover { background: var(--accent-soft); }
-  .atab > .atab-head .atab-arrow { margin-left: auto; transition: transform .18s ease; font-size: 10px; color: var(--muted); }
+  .atab > .atab-head .atab-arrow { margin-left: auto; transition: transform var(--dur) var(--ease), color var(--dur-fast) var(--ease); font-size: 10px; color: var(--muted); }
   .atab.collapsed > .atab-head .atab-arrow { transform: rotate(-90deg); }
-  .atab > .atab-body { padding: 2px 11px 9px; animation: atabIn .18s ease-out; }
+  .atab > .atab-body { padding: 2px 11px 9px; animation: atabIn var(--dur-fast) var(--ease); }
   .atab.collapsed > .atab-body { display: none; }
   @keyframes atabIn { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: none } }
   .add-cards { display: flex; gap: 6px; margin: 6px 0; }
@@ -682,19 +692,19 @@
   .ac-tabs button {
     flex: 1; height: 28px; border: none; background: none; border-radius: 8px;
     font-weight: 600; font-size: 12px; color: var(--muted);
-    transition: background .16s, color .16s, box-shadow .16s;
+    transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
   }
   .ac-tabs button:hover { background: var(--accent-soft); color: var(--text); }
   .ac-tabs button.sel {
     background: var(--accent-soft); color: var(--accent);
     box-shadow: inset 0 -2px 0 var(--accent);
   }
-  .ac-form { display: flex; flex-direction: column; gap: 13px; animation: tabIn .18s ease-out; }
+  .ac-form { display: flex; flex-direction: column; gap: 13px; animation: tabIn var(--dur) var(--ease); }
   .ac-field { display: flex; flex-direction: column; gap: 6px; }
   .ac-field > span { font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .3px; }
   .ac-field input {
     height: 42px; background: var(--bg3); border: 1px solid var(--line); border-radius: 11px;
-    color: var(--text); padding: 0 13px; font: inherit; transition: border-color .14s, box-shadow .14s;
+    color: var(--text); padding: 0 13px; font: inherit; transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
   }
   .ac-field input:focus { outline: none; border-color: var(--accent); }
   .ac-role-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 2px; }
@@ -780,13 +790,13 @@
   .pop-x, #tele-cfg, .modal h3 span.x { border-radius: 50%; }
   .num-row input[type=number], .num-row select { border-radius: 10px; }
   button, select {
-    transition: border-color .18s ease, background .18s ease, color .18s ease,
-      box-shadow .22s ease, transform .22s cubic-bezier(.34, 1.56, .64, 1);
+    transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease), box-shadow var(--dur) var(--ease), transform var(--dur-fast) var(--ease);
   }
   button:hover { transform: translateY(-1px); }
-  button:active { transform: translateY(0) scale(.95); }
+  button:active { transform: translateY(0) scale(.96); }
   button.ibtn:hover { transform: scale(1.1); }
-  button.ibtn svg { transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+  button.ibtn svg { transition: transform var(--dur) var(--ease); }
   button.ibtn:hover svg { transform: scale(1.14); }
   .atab > .atab-head:hover, .atab > .atab-head:active, #tele-cfg:hover, #tele-cfg:active, .pop-x:hover, .pop-x:active { transform: none; }
   button.primary {
@@ -810,18 +820,18 @@
     background: var(--bg2);
     border-bottom: 1px solid var(--line);
     box-shadow: 0 12px 32px rgba(0, 0, 0, .4);
-    animation: topbarIn .5s cubic-bezier(.22, 1, .36, 1) both;
+    animation: topbarIn var(--dur-slow) var(--ease) both;
   }
   [data-theme="light"] #topbar { box-shadow: 0 10px 26px rgba(18, 18, 18, .09); }
-  #topbar .logo-img { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); }
+  #topbar .logo-img { transition: transform var(--dur-slow) var(--ease); }
   #topbar .logo:hover .logo-img { transform: rotate(-6deg) scale(1.14); }
   #topbar .logo b { color: var(--accent); }
   .sep { background: var(--line); }
-  #compile-status { border-radius: 999px; transition: background .25s, border-color .25s, color .25s; }
-  #compile-status.ok, #compile-status.err { animation: statusIn .32s cubic-bezier(.34, 1.56, .64, 1); }
-  .account-chip { border-radius: 999px; transition: border-color .18s, background .18s, transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+  #compile-status { border-radius: 999px; transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease); }
+  #compile-status.ok, #compile-status.err { animation: statusIn var(--dur-slow) var(--ease); }
+  .account-chip { border-radius: 999px; transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
   .account-chip:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(0, 0, 0, .35); }
-  .ac-avatar { transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
+  .ac-avatar { transition: transform var(--dur) var(--ease); }
   .account-chip:hover .ac-avatar { transform: scale(1.07); }
 
   /* ── Редактор, серийник, вьюпорт: сплошные тёмные фоны ── */
@@ -867,22 +877,22 @@
   .ac-card { border-radius: 16px; }
   .ac-roster-row { border-radius: 12px; }
   .plate, .chip { border-radius: 14px; }
-  .plate { transition: border-color .18s, background .18s, color .18s, transform .24s cubic-bezier(.34, 1.56, .64, 1), box-shadow .24s ease; }
+  .plate { transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
   .plate:hover { transform: translateY(-3px) scale(1.02); box-shadow: 0 12px 26px rgba(0, 0, 0, .35), 0 0 0 1px var(--accent-soft2), 0 0 18px rgba(30, 215, 96, .18); }
   .plate:active { transform: translateY(0) scale(.96); }
   .plate.sel, .plate.active { box-shadow: inset 0 0 0 1px var(--accent-soft2), 0 0 16px rgba(30, 215, 96, .16); }
-  .chip { transition: border-color .18s, background .18s, color .18s, transform .24s cubic-bezier(.34, 1.56, .64, 1), box-shadow .24s ease; }
+  .chip { transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
   .chip:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(0, 0, 0, .32), 0 0 16px rgba(30, 215, 96, .15); }
   .chip:active { transform: translateY(0) scale(.97); }
   .chip.sel { box-shadow: inset 0 0 0 1px var(--accent-soft2), 0 0 16px rgba(30, 215, 96, .16); }
-  .dd-opt { transition: background .14s, color .14s, transform .18s cubic-bezier(.34, 1.56, .64, 1); }
+  .dd-opt { transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
   .dd-opt:hover { transform: translateX(3px); }
-  .cc-item { transition: background .12s, transform .16s ease; }
+  .cc-item { transition: background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
   .cc-item.sel { transform: translateX(2px); }
-  .ac-role-pick button { transition: border-color .18s, background .18s, transform .24s cubic-bezier(.34, 1.56, .64, 1), box-shadow .24s; }
+  .ac-role-pick button { transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
   .ac-role-pick button:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(0, 0, 0, .3), 0 0 16px rgba(30, 215, 96, .14); }
-  .dd-arrow { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1), color .18s; }
-  .atab > .atab-head .atab-arrow { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); }
+  .dd-arrow { transition: transform var(--dur) var(--ease), color var(--dur-fast) var(--ease); }
+  .atab > .atab-head .atab-arrow { transition: transform var(--dur) var(--ease); }
 
   /* ── Бренд-сторона аккаунта: сплошная тёмная панель без узоров и свечений ── */
   .ac-brand {
@@ -933,10 +943,10 @@
     overflow: hidden;
     contain: layout style paint;
     /* Default transition for smooth state changes */
-    transition: box-shadow 0.2s ease, border-color 0.2s ease;
+    transition: box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease);
   }
   .win.open { display: flex; }
-  .win.closing { animation: winOut .22s ease-in forwards; }
+  .win.closing { animation: winOut var(--dur) ease-in forwards; }
 
   .win-header {
     display: flex; align-items: center; justify-content: space-between;
@@ -944,7 +954,7 @@
     background: rgba(0, 0, 0, .12); border-radius: 14px 14px 0 0;
     cursor: move; user-select: none;
     flex-shrink: 0;
-    transition: background-color 0.15s ease;
+    transition: background-color var(--dur-fast) var(--ease);
   }
   .win-header:hover {
     background: rgba(0, 0, 0, .2);
@@ -961,7 +971,7 @@
   .win-header h4::before { content: ""; width: 4px; height: 13px; border-radius: 2px; background: var(--accent); flex: none; }
 
   .win-controls { display: flex; gap: 6px; }
-  .win-controls .ibtn { opacity: .6; transition: opacity .18s, transform .22s cubic-bezier(.34, 1.56, .64, 1), background-color .15s ease; }
+  .win-controls .ibtn { opacity: .6; transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
   .win-controls .ibtn:hover { opacity: 1; transform: scale(1.12); background: var(--accent-soft); color: var(--accent); }
   .win-controls .ibtn:active { transform: scale(0.95); }
   .win-controls .ibtn.pinned { opacity: 1; background: var(--accent-soft); color: var(--accent); }
@@ -994,7 +1004,7 @@
   /* Resize handles — all corners and edges */
   .win-resize {
     position: absolute; right: 0; bottom: 0; width: 18px; height: 18px;
-    cursor: se-resize; opacity: .4; transition: opacity .15s, background-color .15s ease;
+    cursor: se-resize; opacity: .4; transition: opacity var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
     background: linear-gradient(135deg, transparent 50%, var(--line2) 50%, var(--line2) 60%, transparent 60%);
     border-radius: 0 0 14px 0; pointer-events: auto;
   }
@@ -1033,13 +1043,13 @@
   /* ── Window Animations ── */
   /* Animations are applied via JS to avoid conflicts with positioning */
   .win.closing {
-    animation: winOut .22s ease-in forwards;
+    animation: winOut var(--dur) ease-in forwards;
   }
   .win.minimizing {
-    animation: winMinimize .18s ease-in forwards;
+    animation: winMinimize var(--dur-fast) ease-in forwards;
   }
   .win.maximizing {
-    animation: winMaximize .18s cubic-bezier(.22, 1, .36, 1) forwards;
+    animation: winMaximize var(--dur) var(--ease) forwards;
   }
 
   @keyframes winIn {
@@ -1104,10 +1114,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: transform 0.15s cubic-bezier(.34, 1.56, .64, 1),
-                background-color 0.15s ease,
-                box-shadow 0.15s ease,
-                opacity 0.15s ease;
+    transition: transform var(--dur-fast) var(--ease),
+                background-color var(--dur-fast) var(--ease),
+                box-shadow var(--dur-fast) var(--ease),
+                color var(--dur-fast) var(--ease),
+                opacity var(--dur-fast) var(--ease);
   }
   .ibtn:focus-visible {
     outline: 2px solid var(--accent);
@@ -1155,10 +1166,10 @@
 
   /* ── Помощь: вкладки ── */
   .help-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; padding-bottom: 4px; }
-  .help-tab { padding: 6px 12px; font-size: 12px; color: var(--muted); background: none; border: none; border-radius: 6px 6px 0 0; cursor: pointer; transition: color .15s, background .15s; }
+  .help-tab { padding: 6px 12px; font-size: 12px; color: var(--muted); background: none; border: none; border-radius: 6px 6px 0 0; cursor: pointer; transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
   .help-tab:hover { color: var(--text); background: var(--bg); }
   .help-tab.active { color: var(--accent); background: var(--bg); border-bottom: 2px solid var(--accent); margin-bottom: -1px; }
-  .help-panel { display: none; animation: fadeUp .24s ease-out; }
+  .help-panel { display: none; animation: fadeUp var(--dur) var(--ease); }
   .help-panel.active { display: block; }
   .help-panel h4 { font-size: 13px; margin: 16px 0 8px; color: var(--accent); }
   .help-panel p { font-size: 12px; line-height: 1.6; color: var(--text); margin: 6px 0; }
@@ -1169,45 +1180,45 @@
   /* ═══════════════════════════════════════════════════════════════
      ОБНОВЛЁННЫЕ СТИЛИ ДЛЯ ПАНЕЛЕЙ (arena-panel, builder-panel) — теперь тоже .win
      ═══════════════════════════════════════════════════════════════ */
-  .pop, .eedit, #libs-pop, #tele-chpop { animation: popIn .34s cubic-bezier(.22, 1, .36, 1); }
-  .pop.closing, .eedit.closing, #libs-pop.closing, #tele-chpop.closing { animation: popOut .24s ease-in forwards; }
-  #judge, #telemetry, #arena-panel, #builder-panel { animation: panelIn .4s cubic-bezier(.22, 1, .36, 1) backwards; }
+  .pop, .eedit, #libs-pop, #tele-chpop { animation: popIn var(--dur) var(--ease); }
+  .pop.closing, .eedit.closing, #libs-pop.closing, #tele-chpop.closing { animation: popOut var(--dur) ease-in forwards; }
+  #judge, #telemetry, #arena-panel, #builder-panel { animation: panelIn var(--dur) var(--ease) backwards; }
   #judge { animation-delay: .07s; }
   #telemetry { animation-delay: .16s; }
-  #judge.closing, #telemetry.closing, #arena-panel.closing, #builder-panel.closing { animation: panelOut .26s ease-in forwards; }
-  .atab > .atab-body { animation: atabIn .3s cubic-bezier(.22, 1, .36, 1); }
-  .ac-form { animation: tabIn .34s cubic-bezier(.22, 1, .36, 1); }
-  #editor-pane { animation: codeIn .48s cubic-bezier(.22, 1, .36, 1); }
-  #banner.show { animation: bannerIn .52s cubic-bezier(.22, 1.3, .36, 1) both; }
-  #banner.closing { animation: bannerOut .26s ease-in forwards; }
-  .cc-pop { animation: ccIn .24s cubic-bezier(.22, 1, .36, 1); }
-  .cc-pop.closing { animation: ccOut .15s ease-in forwards; }
-  .drag-ghost { animation: ghostIn .24s cubic-bezier(.34, 1.56, .64, 1); }
-  .drag-ghost.closing { animation: ghostOut .16s ease-in forwards; }
-  .pop > *, .eedit > * { animation: fadeUp .38s cubic-bezier(.22, 1, .36, 1) backwards; }
+  #judge.closing, #telemetry.closing, #arena-panel.closing, #builder-panel.closing { animation: panelOut var(--dur) ease-in forwards; }
+  .atab > .atab-body { animation: atabIn var(--dur) var(--ease); }
+  .ac-form { animation: tabIn var(--dur) var(--ease); }
+  #editor-pane { animation: codeIn var(--dur-slow) var(--ease); }
+  #banner.show { animation: bannerIn var(--dur-slow) var(--ease) both; }
+  #banner.closing { animation: bannerOut var(--dur) ease-in forwards; }
+  .cc-pop { animation: ccIn var(--dur) var(--ease); }
+  .cc-pop.closing { animation: ccOut var(--dur-fast) ease-in forwards; }
+  .drag-ghost { animation: ghostIn var(--dur) var(--ease); }
+  .drag-ghost.closing { animation: ghostOut var(--dur-fast) ease-in forwards; }
+  .pop > *, .eedit > * { animation: fadeUp var(--dur) var(--ease) backwards; }
   .pop > *:nth-child(2), .eedit > *:nth-child(2) { animation-delay: .04s; }
   .pop > *:nth-child(3), .eedit > *:nth-child(3) { animation-delay: .08s; }
   .pop > *:nth-child(4), .eedit > *:nth-child(4) { animation-delay: .12s; }
   .pop > *:nth-child(5), .eedit > *:nth-child(5) { animation-delay: .16s; }
   .pop > *:nth-child(6), .eedit > *:nth-child(6) { animation-delay: .2s; }
   .pop > *:nth-child(n+7), .eedit > *:nth-child(n+7) { animation-delay: .22s; }
-  .modal .ctl, .ac-profile-head, .ac-card { animation: fadeUp .4s cubic-bezier(.22, 1, .36, 1) backwards; }
-  .help-panel > * { animation: fadeUp .3s ease-out backwards; }
+  .modal .ctl, .ac-profile-head, .ac-card { animation: fadeUp var(--dur) var(--ease) backwards; }
+  .help-panel > * { animation: fadeUp var(--dur) var(--ease) backwards; }
   .help-panel > *:nth-child(n+2) { animation-delay: .04s; }
-  .modal .ctl, .ac-profile-head, .ac-card { animation: fadeUp .4s cubic-bezier(.22, 1, .36, 1) backwards; }
-  #judge-events div { animation: eventIn .32s cubic-bezier(.22, 1, .36, 1) both; }
-  #serial-log span { animation: lineIn .22s ease-out; }
-  .ac-err.show { display: block; animation: errIn .3s cubic-bezier(.34, 1.56, .64, 1); }
+  .modal .ctl, .ac-profile-head, .ac-card { animation: fadeUp var(--dur) var(--ease) backwards; }
+  #judge-events div { animation: eventIn var(--dur) var(--ease) both; }
+  #serial-log span { animation: lineIn var(--dur-fast) var(--ease); }
+  .ac-err.show { display: block; animation: errIn var(--dur) var(--ease); }
 
-  /* Тонкие скроллбары с зелёным акцентом при наведении */
-  * { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  /* Скроллбары: заметные, крупные, без свечения */
+  * { scrollbar-width: auto; scrollbar-color: var(--line2) var(--bg3); }
+  ::-webkit-scrollbar { width: 14px; height: 14px; }
   ::-webkit-scrollbar-thumb {
-    background: var(--line2); border-radius: 10px;
-    border: 2px solid transparent; background-clip: content-box;
+    background: var(--line2); border-radius: 7px;
+    border: 2px solid var(--bg3);
   }
-  ::-webkit-scrollbar-thumb:hover { background: var(--accent); background-clip: content-box; box-shadow: 0 0 10px rgba(30, 215, 96, .4); }
-  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+  ::-webkit-scrollbar-track { background: var(--bg3); }
   ::selection { background: rgba(30, 215, 96, .38); color: var(--text); }
   [data-theme="light"] ::selection { background: rgba(29, 185, 84, .3); }
 
@@ -1383,10 +1394,7 @@
      арены внутри окна, увеличенные элементы управления.
      ══════════════════════════════════════════════════════════════════ */
   :root {
-    --dur-fast: 140ms;
-    --dur: 220ms;
     --dur-slow: 320ms;
-    --ease: cubic-bezier(.22, 1, .36, 1);
     --tile-gap: 10px;
   }
   body {
@@ -1450,10 +1458,10 @@
   .win.dragging, .win.resizing { transition: none !important; }
   .win.open { display: flex; }
   .win.layout-hidden { display: none !important; }
-  .win.opening { animation: winIn var(--dur-slow) var(--ease) both; }
-  .win.closing { animation: winOut 190ms ease-in forwards; pointer-events: none; }
-  .win.minimizing { animation: winMinimize 180ms ease-in both; }
-  .win.maximizing { animation: winPop 220ms var(--ease) both; }
+  .win.opening { animation: winIn var(--dur) var(--ease) both; }
+  .win.closing { animation: winOut var(--dur-fast) ease-in forwards; pointer-events: none; }
+  .win.minimizing { animation: winMinimize var(--dur-fast) ease-in both; }
+  .win.maximizing { animation: winPop var(--dur) var(--ease) both; }
   #judge, #telemetry, #arena-panel, #builder-panel { animation: none; }
   .win-header { cursor: grab; padding: 11px 14px; }
   .win.pinned .win-header { cursor: default; }
@@ -1506,7 +1514,7 @@
     background: transparent; box-shadow: none; animation: tabPaneIn var(--dur) var(--ease) both;
     font-size: 14px; overflow: visible;
   }
-  #ap-tabs-body > .pop.closing, #ap-tabs-body > .eedit.closing { animation: popOut 150ms ease-in forwards; }
+  #ap-tabs-body > .pop.closing, #ap-tabs-body > .eedit.closing { animation: popOut var(--dur-fast) ease-in forwards; }
   #ap-tabs-body > .pop > .pop-x { display: none; }
   #ap-tabs-body > .eedit {
     position: relative !important; margin-top: 10px; padding: 14px 2px 4px;
@@ -2324,7 +2332,7 @@
   }, 500);
 })();
 </script>
-<script type="module" src="src/main.js?v=121"></script>
+<script type="module" src="src/main.js?v=130"></script>
 <script>
 (() => { const defs=document.querySelector('svg defs'); if(!defs)return;
  const icons={
