@@ -305,9 +305,10 @@ function defaultPropMass(shape) {
 }
 
 // Масса, которую реально держит тело: у закреплённого/вырезания 0,
-// у остальных — собственная (p.mass, заданная в окне редактирования).
+// у остальных (включая осевые) — собственная (p.mass, заданная в окне редактирования).
 function propBodyMass(p) {
-  return p.pinned || p.hole ? 0 : (Number.isFinite(p.mass) ? p.mass : defaultPropMass(p.shape));
+  if (p.pinned || p.hole) return 0;
+  return Number.isFinite(p.mass) ? p.mass : defaultPropMass(p.shape);
 }
 
 // ── Фильтры коллизий пропов ──
@@ -364,6 +365,7 @@ class BaseArena {
     this._meshes = [];   // все меши арены (пол, борта, препятствия) — для dispose
     this._dyn = [];      // динамические (откреплённые) препятствия
     this._props = [];    // дескрипторы добавленных препятствий (для сохранения)
+    this._propConstraints = []; // осевые хенджи: { handle, prop, constraint, anchor }
     this._cutStatics = []; // Н25-2: борта и статичные стены (лабиринты) — их физика тоже режется дырками
     // Н25-1: depth-препасс «режущих» мешей (общий материал, одна копия на арену)
     this._prepassMat = new THREE.MeshBasicMaterial({
@@ -1176,6 +1178,15 @@ class BaseArena {
     for (const p of this._props) {
       const handle = p._handle;
       if (!handle || handle.body.mass === 0) continue;
+      if (p.axis) {
+        // хендж/якорь: двигаем оба, иначе ось тянет проп обратно
+        handle.body.position.set(p.x, handle.mesh.position.y, p.z);
+        handle.body.velocity.set(0, 0, 0);
+        handle.body.angularVelocity.set(0, 0, 0);
+        if (handle._anchor) handle._anchor.position.copy(handle.body.position);
+        handle.body.wakeUp();
+        continue;
+      }
       handle.body.position.set(p.x, handle.mesh.position.y, p.z);
       handle.body.velocity.set(0, 0, 0);
       handle.body.angularVelocity.set(0, 0, 0);
@@ -1241,9 +1252,13 @@ class BaseArena {
   // «Объединить», клик по члену выделяет всю группу; поле переживает resizeProp.
   // mass — масса в кг (по умолчанию по форме); у закреплённого/вырезания тело
   // всё равно mass 0, а значение хранится для будущего unpin/пересборки.
+  // axis — осевое закрепление: null | 'x' | 'y' | 'z'. Не NULL — объект
+  // динамический (масса prop.mass), но связан статичным якорем HingeConstraint:
+  // может крутиться вокруг выбранной оси, не смещаясь. pinned при axis снимается.
   // ignoreCollide — «только пол»: не сталкивается с роботом и другими пропами,
   // но остаётся на полу (фильтры групп/масок, см. propCollisionFilters).
-  addProp({ shape = 'box', x = 0, z = 0, sx = 0.1, sz = 0.1, h = 0.1, r = 0.05, hgt = 0.1, color = 0x9aa2b1, wall = false, pinned = true, rotX = 0, rotY = 0, rotZ = 0, elev = 0, hole = false, group = undefined, tex = null, manualElev = false, mass = undefined, ignore = false, ignoreCollide = false }) {
+  addProp({ shape = 'box', x = 0, z = 0, sx = 0.1, sz = 0.1, h = 0.1, r = 0.05, hgt = 0.1, color = 0x9aa2b1, wall = false, pinned = true, rotX = 0, rotY = 0, rotZ = 0, elev = 0, hole = false, group = undefined, tex = null, manualElev = false, mass = undefined, ignore = false, ignoreCollide = false, axis = null }) {
+    if (axis) pinned = false; // ось и «намертво» взаимоисключающие
     const defMass = defaultPropMass(shape);
     const intrinsicMass = Number.isFinite(mass) ? mass : defMass;
     let geo, cshape, half, bodyMass;
@@ -1404,7 +1419,7 @@ class BaseArena {
     // стрелка Y гизмо): перенос по X/Z сохраняет её, пока опора не станет
     // выше. Посадка на опору (стекинг) снимает флаг — тогда объект снова
     // едет по опоре вверх И ВНИЗ.
-    const prop = { shape, x, z, sx, sz, h, r, hgt, color, wall, pinned, rotX, rotY, rotZ, elev, hole, group, tex, manualElev: !!manualElev, mass: intrinsicMass, ignore: !!ignore, ignoreCollide: !!ignoreCollide };
+    const prop = { shape, x, z, sx, sz, h, r, hgt, color, wall, pinned, rotX, rotY, rotZ, elev, hole, group, tex, manualElev: !!manualElev, mass: intrinsicMass, ignore: !!ignore, ignoreCollide: !!ignoreCollide, axis: axis || null };
     const handle = { mesh, body, prop };
     prop._handle = handle;
     if (hole) prop._inner = inner; // Н27: кисть/фигуры рисуют по стенкам тоннеля
@@ -1412,6 +1427,9 @@ class BaseArena {
     // Фильтры коллизий: дырка/полный ignore — ни с чем; ignoreCollide — только
     // с полом (группа 1); обычный проп — со всеми, кроме других ignoreCollide.
     applyPropCollisionFilters(body, prop);
+    // Ось: пересоздаём тело/якорь/хендж (addProp сам поднимает динамическое
+    // тело с prop.mass; setAxis добавляет статичный якорь и HingeConstraint).
+    if (axis) this.setAxis(handle, axis);
     return handle;
   }
 
@@ -1437,6 +1455,7 @@ class BaseArena {
       mass: dims.mass ?? old.mass, // этап 4: масса переживает пересоздание
       ignore: dims.ignore ?? !!old.ignore, // этап 4: «игнор коллизий» тоже
       ignoreCollide: dims.ignoreCollide ?? !!old.ignoreCollide, // «только пол»
+      axis: old.axis ?? null, // осевое закрепление переживает resizeProp
     };
     // текстуру переносим: заранее отвязываем от старого prop (иначе dispose)
     const texCanvas = old._texCanvas, tex = old._tex, texData = old.tex;
@@ -1465,6 +1484,9 @@ class BaseArena {
 
   removeProp(handle) {
     if (!handle || !this._scene) return;
+    // Осевой хендж/якорь должны уйти вместе с пропом, иначе якорь останется
+    // в мире и хендж будет держать «ничто».
+    this._clearAxis(handle);
     const pi = this._props.indexOf(handle.prop);
     if (pi >= 0) this._props.splice(pi, 1);
     const di = this._dyn.indexOf(handle.body);
@@ -1480,6 +1502,23 @@ class BaseArena {
   // Н13-2: призрак дырки виден всегда (см. addProp) — отдельная синхронизация
   // видимости при группировке больше не нужна.
   moveProp(handle, x, z, elev = null) {
+    const p = handle.prop;
+    if (p.axis && !p.hole) {
+      // хендж фиксирует тело относительно якоря — двигаем оба вместе, иначе
+      // ось мгновенно вернёт проп на старое место
+      let y = handle.body.position.y;
+      if (elev !== null) {
+        p.elev = elev;
+        y = elev + this._halfOf(p);
+      }
+      handle.body.position.set(x, y, z);
+      handle.body.velocity.set(0, 0, 0);
+      handle.body.angularVelocity.set(0, 0, 0);
+      if (handle._anchor) handle._anchor.position.copy(handle.body.position);
+      handle.mesh.position.set(x, y, z);
+      p.x = x; p.z = z;
+      return;
+    }
     if (elev !== null) {
       handle.prop.elev = elev;
       handle.body.position.y = elev + this._halfOf(handle.prop);
@@ -1523,6 +1562,17 @@ class BaseArena {
   setPropMass(handle, mass) {
     const p = handle.prop;
     const m = Math.max(0.01, Math.min(1000, Number(mass) || 0.01));
+    if (p.axis && !p.hole) {
+      // на оси масса живёт в динамическом теле и хендж перевешивать не нужно
+      p.mass = m;
+      if (handle.body.mass > 0) {
+        handle.body.mass = m;
+        handle.body.updateMassProperties();
+      } else {
+        this.setAxis(handle, p.axis); // тело статичное — пересобрать ось с новой массой
+      }
+      return;
+    }
     if (p.hole || p.pinned) {
       p.mass = m;
       // у закреплённого/вырезания тело пересоздавать не нужно, но фильтры
@@ -1570,29 +1620,171 @@ class BaseArena {
     if (handle.body && !p.hole) applyPropCollisionFilters(handle.body, p);
   }
 
-  // Закрепить/открепить: пересоздаём тело (mass 0 ↔ динамическое)
+  // ── Осевое закрепление: динамическое тело + статичный якорь + HingeConstraint ──
+  // prop.axis: null — свободно/намертво (см. setPinned), 'x'|'y'|'z' — объект
+  // не смещается, но свободно крутится вокруг выбранной МИРОВОЙ оси.
+  // Тело динамическое (mass = prop.mass), якорь — статичное (mass 0) в той же
+  // точке; констрейнт считает pivot/оси в локальных координатах тел.
+  // Все хенджи лежат в this._propConstraints и снимаются в removeProp()/dispose().
+  _propMass(p) {
+    return Number.isFinite(p.mass) && p.mass > 0 ? p.mass : defaultPropMass(p.shape);
+  }
+
+  _clearAxis(handle) {
+    if (!handle || !this._world) return;
+    const keep = [];
+    for (const e of this._propConstraints) {
+      if (e.handle !== handle && e.prop !== handle.prop) { keep.push(e); continue; }
+      if (e.constraint) this._world.removeConstraint(e.constraint);
+      if (e.anchor) {
+        this._world.removeBody(e.anchor);
+        const si = this._static.indexOf(e.anchor);
+        if (si >= 0) this._static.splice(si, 1);
+      }
+    }
+    this._propConstraints = keep;
+    handle._anchor = null;
+    handle._constraint = null;
+  }
+
+  // HingeConstraint: оба pivot'а в начале тел (ось проходит через центр пропа),
+  // ось A — мировая ось, пересчитанная в локальные координаты динамического
+  // тела; ось B — та же мировая ось в локальных координатах якоря.
+  _makeAxisConstraint(handle) {
+    const p = handle.prop;
+    const dyn = handle.body, anchor = handle._anchor;
+    if (!dyn || !anchor) return null;
+    const world = new CANNON.Vec3(
+      p.axis === 'x' ? 1 : 0,
+      p.axis === 'y' ? 1 : 0,
+      p.axis === 'z' ? 1 : 0,
+    );
+    const invDyn = dyn.quaternion.inverse(new CANNON.Quaternion());
+    const invAnchor = anchor.quaternion.inverse(new CANNON.Quaternion());
+    const axisLocal = world.clone();
+    invDyn.vmult(axisLocal, axisLocal);
+    const axisAnchor = world.clone();
+    invAnchor.vmult(axisAnchor, axisAnchor);
+    return new CANNON.HingeConstraint(dyn, anchor, {
+      pivotA: new CANNON.Vec3(0, 0, 0),
+      pivotB: new CANNON.Vec3(0, 0, 0),
+      axisA: axisLocal,
+      axisB: axisAnchor,
+      collideConnected: false,
+      maxForce: 1e7,
+    });
+  }
+
+  // После пересборки тела (вырез/масса) перевесить хендж на новое тело
+  _refreshAxis(handle) {
+    const p = handle.prop;
+    if (!p.axis || !handle._anchor) return;
+    if (handle._constraint && this._world) this._world.removeConstraint(handle._constraint);
+    const c = this._makeAxisConstraint(handle);
+    handle._constraint = c;
+    this._world.addConstraint(c);
+    for (const e of this._propConstraints) {
+      if (e.handle === handle || e.prop === p) e.constraint = c;
+    }
+  }
+
+  // Гарантировать динамическое тело с нужной массой (сохраняя позу)
+  _ensureDynamicBody(handle, mass) {
+    if (handle.body.mass === 0) {
+      const b = handle.body;
+      const px = b.position.x, py = b.position.y, pz = b.position.z;
+      const q = b.quaternion.clone();
+      this._world.removeBody(b);
+      let si = this._static.indexOf(b);
+      if (si >= 0) this._static.splice(si, 1);
+      let di = this._dyn.indexOf(b);
+      if (di >= 0) this._dyn.splice(di, 1);
+      const nb = this._bodyFor(handle.prop, mass);
+      nb.position.set(px, py, pz);
+      nb.quaternion.copy(q);
+      nb.velocity.set(0, 0, 0);
+      nb.angularVelocity.set(0, 0, 0);
+      this._world.addBody(nb);
+      this._dyn.push(nb);
+      handle.body = nb;
+      nb.wakeUp();
+      return nb;
+    }
+    if (handle.body.mass !== mass) {
+      handle.body.mass = mass;
+      handle.body.updateMassProperties();
+    }
+    handle.body.wakeUp(); // иначе «Свободно» оставит тело в сне — оно не упадёт
+    return handle.body;
+  }
+
+  setAxis(handle, axis) {
+    if (!handle || !handle.prop) return;
+    const p = handle.prop;
+    if (p.hole) { // у вырезания физики нет — ось не применяем
+      this._clearAxis(handle);
+      p.axis = null;
+      return;
+    }
+    if (axis === p.axis && handle._constraint && handle.body.mass > 0) return;
+    this._clearAxis(handle);
+    if (axis === null) {
+      p.axis = null;
+      p.pinned = false;
+      this._ensureDynamicBody(handle, this._propMass(p));
+      return;
+    }
+    p.axis = axis;
+    p.pinned = false; // «намертво» снимается при установке оси
+    this._ensureDynamicBody(handle, this._propMass(p));
+    const anchor = this._bodyFor(p, 0);
+    anchor.collisionFilterGroup = 0; // якорь не сталкивается ни с чем — только опора хенджа
+    anchor.collisionFilterMask = 0;
+    anchor.position.copy(handle.body.position);
+    anchor.quaternion.copy(handle.body.quaternion);
+    this._world.addBody(anchor);
+    this._static.push(anchor);
+    handle._anchor = anchor;
+    const c = this._makeAxisConstraint(handle);
+    handle._constraint = c;
+    this._world.addConstraint(c); // HingeConstraint сам в мир не добавляется
+    this._propConstraints.push({ handle, prop: p, constraint: c, anchor });
+  }
+
+  // Закрепить/открепить: пересоздаём тело (mass 0 ↔ динамическое).
+  // «Намертво/Свободно» и «Ось» взаимоисключающие: при закреплении снимаем
+  // хендж, при откреплении/смене оси — наоборот.
   setPinned(handle, pinned) {
-    if (handle.prop.pinned === pinned) return;
-    if (handle.prop.hole) { handle.prop.pinned = pinned; return; } // вырез и так без физики
+    if (!handle || !handle.prop) return;
+    const p = handle.prop;
+    if (p.hole) { // вырез и так без физики
+      this._clearAxis(handle);
+      p.axis = null;
+      p.pinned = pinned;
+      return;
+    }
+    if (p.axis) {
+      this._clearAxis(handle); // убираем якорь/хендж, тело оставляем
+      p.axis = null;
+    }
+    if (p.pinned === pinned) return;
     const b = handle.body;
     const px = b.position.x, py = b.position.y, pz = b.position.z;
+    const q = b.quaternion.clone();
     this._world.removeBody(b);
     let si = this._static.indexOf(b);
     if (si >= 0) this._static.splice(si, 1);
     let di = this._dyn.indexOf(b);
     if (di >= 0) this._dyn.splice(di, 1);
-
-    const nb = this._bodyFor(handle.prop, pinned ? 0 : (Number.isFinite(handle.prop.mass) ? handle.prop.mass : defaultPropMass(handle.prop.shape)));
+    const nb = this._bodyFor(p, pinned ? 0 : this._propMass(p));
     nb.position.set(px, py, pz);
-    if (handle.prop.rotX || handle.prop.rotY || handle.prop.rotZ) {
-      nb.quaternion.setFromEuler(handle.prop.rotX || 0, handle.prop.rotY || 0, handle.prop.rotZ || 0);
-    }
+    nb.quaternion.copy(q);
     nb.velocity.set(0, 0, 0);
     nb.angularVelocity.set(0, 0, 0);
     this._world.addBody(nb);
     (pinned ? this._static : this._dyn).push(nb);
     handle.body = nb;
-    handle.prop.pinned = pinned;
+    p.pinned = pinned;
     if (!pinned) nb.wakeUp();
   }
 
@@ -2284,6 +2476,7 @@ class BaseArena {
       this._world.addBody(stub);
       (p.pinned ? this._static : this._dyn).push(stub);
       h.body = stub;
+      if (p.axis) this._refreshAxis(p._handle);
       return;
     }
     // одна часть без дырок — обычное тело. Н15-6: ранний выход ТОЛЬКО если
@@ -2349,6 +2542,7 @@ class BaseArena {
     this._world.addBody(body);
     (p.pinned ? this._static : this._dyn).push(body);
     h.body = body;
+    if (p.axis) this._refreshAxis(p._handle);
     if (!p.pinned) body.wakeUp();
   }
 
@@ -2482,6 +2676,7 @@ class BaseArena {
     this._world.addBody(nb);
     (p.pinned ? this._static : this._dyn).push(nb);
     h.body = nb;
+    if (p.axis) this._refreshAxis(p._handle);
     if (!p.pinned) nb.wakeUp();
   }
 
@@ -2999,6 +3194,10 @@ class BaseArena {
     this._meshes = [];
     for (const p of this._props) if (p._tex) { p._tex.dispose(); p._tex = null; }
     if (this._tex) { this._tex.dispose(); this._tex = null; }
+    for (const e of this._propConstraints) {
+      if (e.constraint) world.removeConstraint(e.constraint);
+    }
+    this._propConstraints = [];
     for (const b of this._static) world.removeBody(b);
     this._static = [];
     for (const b of this._dyn) world.removeBody(b);

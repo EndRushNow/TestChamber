@@ -1970,7 +1970,7 @@ export function createArenaEditor({ app }) {
     el.aeBody.querySelectorAll('.step-btn').forEach((btn) => {
       btn.addEventListener('click', () => nudgePanelField(btn.dataset.f, parseFloat(btn.dataset.step) * (btn.dataset.act === 'plus' ? 1 : -1)));
     });
-    el.aeBody.querySelectorAll('.flag-btn').forEach((btn) => {
+    el.aeBody.querySelectorAll('.flag-btn[data-f]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (selected < 0 || !handles[selected]) return;
         const f = btn.dataset.f;
@@ -1978,6 +1978,13 @@ export function createArenaEditor({ app }) {
         const cur = f === 'pinned' ? h.prop.pinned : f === 'hole' ? h.prop.hole : h.prop.ignoreCollide;
         editField(f, !cur);
         renderEdit();
+      });
+    });
+    // Кнопки режима закрепления (Свободно / Намертво / Ось X/Y/Z)
+    el.aeBody.querySelectorAll('[data-axis]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (selected < 0 || !handles[selected]) return;
+        editField('axis', btn.dataset.axis);
       });
     });
     const texBtn = el.aeBody.querySelector('#ae-tex');
@@ -2155,6 +2162,16 @@ export function createArenaEditor({ app }) {
     if (p && p.style.display !== 'none' && p.scrollIntoView) p.scrollIntoView({ block: 'nearest' });
   }
 
+  // Кнопки режима закрепления: свободно / намертво / ось X/Y/Z.
+  // Ось и «намертво» взаимоисключающие — активна одна кнопка.
+  function axisRow(p) { return `<div class="flag-row">
+    <button type="button" class="flag-btn axis-btn${p.axis === null && !p.pinned ? ' active' : ''}" data-axis="free" title="Свободно: объект падает и движется физикой">Свободно</button>
+    <button type="button" class="flag-btn axis-btn${p.pinned && !p.axis ? ' active' : ''}" data-axis="nailed" title="Намертво: объект закреплён и его не двигает физика">Намертво</button>
+    <button type="button" class="flag-btn axis-btn${p.axis === 'x' ? ' active' : ''}" data-axis="x" title="Закрепить по оси X: объект не смещается, но крутится вокруг X">Ось X</button>
+    <button type="button" class="flag-btn axis-btn${p.axis === 'y' ? ' active' : ''}" data-axis="y" title="Закрепить по оси Y: объект не смещается, но крутится вокруг Y">Ось Y</button>
+    <button type="button" class="flag-btn axis-btn${p.axis === 'z' ? ' active' : ''}" data-axis="z" title="Закрепить по оси Z: объект не смещается, но крутится вокруг Z">Ось Z</button>
+  </div>`; }
+
   function renderEdit() {
     if (selected < 0 || !handles[selected]) {
       el.aeDel.disabled = true;
@@ -2192,6 +2209,7 @@ export function createArenaEditor({ app }) {
           <button type="button" class="flag-btn${p.hole ? ' active' : ''}" data-f="hole" aria-pressed="${!!p.hole}" title="Дырка: сделать все выбранные вырезанием">Дырка</button>
           <button type="button" class="flag-btn${p.ignoreCollide ? ' active' : ''}" data-f="ignoreCollide" aria-pressed="${!!p.ignoreCollide}" title="Игнорировать другие объекты: все выбранные не сталкиваются с роботом и пропами, но остаются на полу">Игнорировать другие объекты</button>
         </div>`;
+        mhtml += axisRow(p);
         el.aeTitle.title = 'Правки применятся ко всем выбранным; позиция у каждого своя';
       } else {
         el.aeTitle.title = 'Типы различаются — общих размеров нет';
@@ -2237,6 +2255,7 @@ export function createArenaEditor({ app }) {
       <button type="button" class="flag-btn${p.hole ? ' active' : ''}" data-f="hole" aria-pressed="${!!p.hole}" title="Дырка: в пересекаемых объектах появляется сквозной проём">Дырка</button>
       <button type="button" class="flag-btn${p.ignoreCollide ? ' active' : ''}" data-f="ignoreCollide" aria-pressed="${!!p.ignoreCollide}" title="Игнорировать другие объекты: не сталкивается с роботом и пропами, но остаётся на полу">Игнорировать другие объекты</button>
     </div>`;
+    html += axisRow(p);
     html += `<div class="ap-row">
       <button id="ae-tex">${bi('image')} Текстура…</button>
     </div>`;
@@ -2285,13 +2304,22 @@ export function createArenaEditor({ app }) {
     setV('dia', Math.round((p.r || 0) * 2000));
     setV('hgt', Math.round((p.hgt || 0) * 1000));
     // флаги Закрепить/Дырка/Игнорировать другие объекты — актуальные состояния
-    el.aeBody.querySelectorAll('.flag-btn').forEach((b) => {
+    el.aeBody.querySelectorAll('.flag-btn[data-f]').forEach((b) => {
       const f = b.dataset.f;
       const on = f === 'pinned' ? p.pinned : f === 'hole' ? p.hole : p.ignoreCollide;
       const label = f === 'pinned' ? 'Закрепить' : f === 'hole' ? 'Дырка' : 'Игнорировать другие объекты';
       b.classList.toggle('active', !!on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
       b.textContent = label;
+    });
+    // кнопки режима закрепления (Свободно / Намертво / Ось X/Y/Z)
+    el.aeBody.querySelectorAll('[data-axis]').forEach((b) => {
+      const v = b.dataset.axis;
+      const on = v === 'free' ? (p.axis === null && !p.pinned)
+        : v === 'nailed' ? (p.pinned && !p.axis)
+        : p.axis === v;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
 
@@ -2330,6 +2358,14 @@ export function createArenaEditor({ app }) {
         }
         app.arena.updateHolePhysics();
         reattachGizmo(); syncSizeHandles(); renderEdit(); save(); updCount(); return;
+      } else if (f === 'axis') {
+        for (const j of members) {
+          const hj = handles[j];
+          if (v === 'nailed') app.arena.setPinned(hj, true);
+          else app.arena.setAxis(hj, v === 'free' ? null : v);
+        }
+        app.arena.updateHolePhysics();
+        renderEdit(); save(); updCount(); return;
       } else if (f === 'sx' || f === 'sz' || f === 'h' || f === 'dia' || f === 'hgt') {
         const m = num(10, 10, 1000) / 1000; // ПН9-4: объекты до 1000 мм
         const p0 = handles[selected].prop;
@@ -2407,6 +2443,16 @@ export function createArenaEditor({ app }) {
       save();
       updCount();
       return;
+    } else if (f === 'axis') {
+      // Свободно/Намертво/Ось X/Y/Z — взаимоисключающие, пересоздаём тело+
+      // якорь+хендж. renderEdit обновит активную кнопку режима.
+      if (v === 'nailed') app.arena.setPinned(h, true);
+      else app.arena.setAxis(h, v === 'free' ? null : v);
+      app.arena.updateHolePhysics();
+      renderEdit();
+      save();
+      updCount();
+      return;
     } else {
       return;
     }
@@ -2461,6 +2507,7 @@ export function createArenaEditor({ app }) {
       color: p.color, wall: p.wall, pinned: p.pinned, hole: !!p.hole,
       rotX: p.rotX || 0, rotY: p.rotY || 0, rotZ: p.rotZ || 0, elev: p.elev || 0,
       mass: p.mass, ignore: !!p.ignore, ignoreCollide: !!p.ignoreCollide,
+      axis: p.axis || null,
     });
     handles.push(nh);
     // рисунок с оригинала: живой канвас клонируем, иначе — dataURL + штатное восстановление
@@ -2619,6 +2666,7 @@ export function createArenaEditor({ app }) {
         mass: Number.isFinite(p.mass) ? p.mass : undefined, // этап 4: масса в сохранении
         ignore: p.ignore || undefined, // этап 4: «игнор коллизий»
         ignoreCollide: !!p.ignoreCollide, // «только пол»
+        axis: p.axis || undefined, // осевое закрепление (null — свободно/намертво)
         group: p.group || undefined, // Н10-2: группа переживает перезагрузку
       };
     });
@@ -4691,6 +4739,7 @@ export function createArenaEditor({ app }) {
             color: p.color, wall: p.wall, pinned: p.pinned, hole: !!p.hole,
             rotX: p.rotX || 0, rotY: p.rotY || 0, rotZ: p.rotZ || 0, elev: p.elev || 0,
             mass: p.mass, ignore: !!p.ignore, ignoreCollide: !!p.ignoreCollide,
+            axis: p.axis || null,
             group: p.group || null, // Н10-2: группа копируется вместе с объектами
           },
           dx: p.x - anchor.x, dz: p.z - anchor.z,
